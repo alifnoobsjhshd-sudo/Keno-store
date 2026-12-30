@@ -26,13 +26,29 @@ import {
   updateCategory,
   updateProduct,
 } from './server/db.ts';
+import {
+  ensurePostgresReady,
+  isPostgresEnabled,
+  pgGetMediaFile,
+  pgSaveMediaFile,
+} from './server/postgres.ts';
 import type { ProductVisibility } from './src/types/store.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const UPLOADS_DIR = path.resolve(process.cwd(), 'public', 'uploads');
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
-const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // 60 MB
+const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // 60 MB local disk
+const MAX_PG_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB when stored in Postgres
+const EXT_TO_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+};
 
 function sanitizeText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
@@ -146,7 +162,33 @@ async function startServer() {
 
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
 
-  // Serve uploaded product media with nosniff safety header
+  // Serve uploaded media from Supabase PostgreSQL when configured, otherwise local disk
+  app.get('/uploads/:filename', async (req: Request, res: Response, next) => {
+    if (!isPostgresEnabled()) {
+      next();
+      return;
+    }
+    const filename = req.params.filename;
+    if (!filename || !/^[a-zA-Z0-9._-]+$/.test(filename)) {
+      res.status(400).end();
+      return;
+    }
+    try {
+      const media = await pgGetMediaFile(filename);
+      if (!media) {
+        next();
+        return;
+      }
+      res.setHeader('Content-Type', media.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+      res.send(media.data);
+    } catch (err) {
+      console.error('Media serve error:', err);
+      res.status(500).end();
+    }
+  });
+
   app.use(
     '/uploads',
     (_req, res, next) => {
@@ -190,24 +232,35 @@ async function startServer() {
           return;
         }
 
+        const usingPg = isPostgresEnabled();
         if (detected.kind === 'image' && buffer.length > MAX_IMAGE_BYTES) {
           res.status(413).json({ error: 'Image size must be 10 MB or less.' });
           return;
         }
-        if (detected.kind === 'video' && buffer.length > MAX_VIDEO_BYTES) {
-          res.status(413).json({ error: 'Video size must be 60 MB or less.' });
+        const videoLimit = usingPg ? MAX_PG_VIDEO_BYTES : MAX_VIDEO_BYTES;
+        if (detected.kind === 'video' && buffer.length > videoLimit) {
+          res.status(413).json({
+            error: usingPg
+              ? 'Video size must be 25 MB or less (or paste a video URL).'
+              : 'Video size must be 60 MB or less.',
+          });
           return;
         }
 
         const filename = `${Date.now()}-${crypto.randomUUID()}${detected.ext}`;
-        const resolvedPath = path.resolve(UPLOADS_DIR, filename);
-        if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
-          res.status(400).json({ error: 'Invalid upload destination.' });
-          return;
-        }
+        const canonicalMime = EXT_TO_MIME[detected.ext] || 'application/octet-stream';
 
-        await fs.mkdir(UPLOADS_DIR, { recursive: true });
-        await fs.writeFile(resolvedPath, buffer);
+        if (usingPg) {
+          await pgSaveMediaFile(filename, canonicalMime, buffer);
+        } else {
+          const resolvedPath = path.resolve(UPLOADS_DIR, filename);
+          if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+            res.status(400).json({ error: 'Invalid upload destination.' });
+            return;
+          }
+          await fs.mkdir(UPLOADS_DIR, { recursive: true });
+          await fs.writeFile(resolvedPath, buffer);
+        }
 
         res.status(201).json({
           url: `/uploads/${filename}`,
@@ -548,6 +601,18 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Keno Store server running on http://0.0.0.0:${PORT}`);
+    if (isPostgresEnabled()) {
+      ensurePostgresReady()
+        .then(() => {
+          console.log('Supabase PostgreSQL schema ready.');
+        })
+        .catch((err) => {
+          console.error(
+            'Supabase schema auto-setup deferred until next request:',
+            err instanceof Error ? err.message : String(err)
+          );
+        });
+    }
   });
 }
 

@@ -6,6 +6,20 @@ import type {
   StoreCategory,
   StoreProduct,
 } from '../src/types/store.ts';
+import {
+  isPostgresEnabled,
+  pgCreateCategory,
+  pgCreateProduct,
+  pgDeleteCategory,
+  pgDeleteProduct,
+  pgGetAdminPasswordHash,
+  pgListCategories,
+  pgListProducts,
+  pgReorderCategories,
+  pgSetAdminPasswordHash,
+  pgUpdateCategory,
+  pgUpdateProduct,
+} from './postgres.ts';
 
 interface StoreDatabase {
   adminPasswordHash: string | null;
@@ -185,11 +199,13 @@ export function sortProductsRecentFirst(products: StoreProduct[]): StoreProduct[
 }
 
 export async function getAdminPasswordHash(): Promise<string | null> {
+  if (isPostgresEnabled()) return pgGetAdminPasswordHash();
   const db = await ensureDbFile();
   return db.adminPasswordHash;
 }
 
 export async function setAdminPasswordHash(hash: string): Promise<boolean> {
+  if (isPostgresEnabled()) return pgSetAdminPasswordHash(hash);
   return runMutation((db) => {
     if (db.adminPasswordHash) {
       return false;
@@ -200,11 +216,13 @@ export async function setAdminPasswordHash(hash: string): Promise<boolean> {
 }
 
 export async function listCategories(): Promise<StoreCategory[]> {
+  if (isPostgresEnabled()) return pgListCategories();
   const db = await ensureDbFile();
   return sortCategories(db.categories);
 }
 
 export async function createCategory(name: string): Promise<StoreCategory> {
+  if (isPostgresEnabled()) return pgCreateCategory(name);
   return runMutation((db) => {
     const now = new Date().toISOString();
     const maxOrder = db.categories.reduce(
@@ -227,6 +245,7 @@ export async function updateCategory(
   id: string,
   name: string
 ): Promise<StoreCategory | null> {
+  if (isPostgresEnabled()) return pgUpdateCategory(id, name);
   return runMutation((db) => {
     const target = db.categories.find((c) => c.id === id);
     if (!target) return null;
@@ -237,6 +256,7 @@ export async function updateCategory(
 }
 
 export async function reorderCategories(orderedIds: string[]): Promise<StoreCategory[]> {
+  if (isPostgresEnabled()) return pgReorderCategories(orderedIds);
   return runMutation((db) => {
     const idSet = new Set(db.categories.map((c) => c.id));
     const seen = new Set<string>();
@@ -269,6 +289,7 @@ export async function reorderCategories(orderedIds: string[]): Promise<StoreCate
 }
 
 export async function deleteCategory(id: string): Promise<boolean> {
+  if (isPostgresEnabled()) return pgDeleteCategory(id);
   return runMutation((db) => {
     const idx = db.categories.findIndex((c) => c.id === id);
     if (idx === -1) return false;
@@ -293,6 +314,7 @@ export async function deleteCategory(id: string): Promise<boolean> {
 export async function listProducts(options: {
   includePrivate: boolean;
 }): Promise<StoreProduct[]> {
+  if (isPostgresEnabled()) return pgListProducts(options);
   const db = await ensureDbFile();
   const filtered = options.includePrivate
     ? db.products
@@ -312,6 +334,7 @@ export interface ProductInput {
 }
 
 export async function createProduct(input: ProductInput): Promise<StoreProduct> {
+  if (isPostgresEnabled()) return pgCreateProduct(input);
   return runMutation((db) => {
     const now = new Date().toISOString();
     const validCategoryId =
@@ -341,6 +364,7 @@ export async function updateProduct(
   id: string,
   input: Partial<ProductInput>
 ): Promise<StoreProduct | null> {
+  if (isPostgresEnabled()) return pgUpdateProduct(id, input);
   return runMutation((db) => {
     const target = db.products.find((p) => p.id === id);
     if (!target) return null;
@@ -365,6 +389,7 @@ export async function updateProduct(
 }
 
 export async function deleteProduct(id: string): Promise<boolean> {
+  if (isPostgresEnabled()) return pgDeleteProduct(id);
   return runMutation((db) => {
     const idx = db.products.findIndex((p) => p.id === id);
     if (idx === -1) return false;
