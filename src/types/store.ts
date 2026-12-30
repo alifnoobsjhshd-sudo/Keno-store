@@ -32,3 +32,59 @@ export interface AdminAuthStatus {
   setupRequired: boolean;
   authenticated: boolean;
 }
+
+export type CustomerAuthProvider = 'email' | 'google' | 'facebook';
+
+export interface CustomerUser {
+  id: string;
+  email: string;
+  name: string;
+  provider: CustomerAuthProvider;
+  avatarUrl: string | null;
+  createdAt: string;
+}
+
+export interface CustomerAuthStatus {
+  authenticated: boolean;
+  user: CustomerUser | null;
+  providers: {
+    google: boolean;
+    facebook: boolean;
+  };
+}
+
+export type DeliveryArea = 'inside_dhaka' | 'outside_dhaka';
+export type OrderStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
+
+export interface OrderItem {
+  key: string;
+  productId: string;
+  name: string;
+  size: string;
+  colorName: string;
+  colorHex: string;
+  price: number;
+  quantity: number;
+  image: string;
+}
+
+export interface StoreOrder {
+  id: string;
+  orderNumber: string;
+  userId: string;
+  customerEmail: string;
+  customerName: string;
+  phone: string;
+  deliveryArea: DeliveryArea;
+  deliveryAddress: string;
+  notes: string;
+  items: OrderItem[];
+  subtotal: number;
+  deliveryFee: number;
+  total: number;
+  status: OrderStatus;
+  emailSentCustomer: boolean;
+  emailSentStore: boolean;
+  createdAt: string;
+  updatedAt: string;
+}

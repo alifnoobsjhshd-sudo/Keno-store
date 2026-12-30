@@ -1,29 +1,41 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import {
   CLOTH_3D_MODELS,
   COLLECTION_PRODUCTS,
   HERO_FEATURED_SHIRT,
-  KENO_LOGO_URL,
-  type CartItem,
-  type NavCategory,
   type ProductItem,
   type SizeOption,
 } from './data/catalog';
+import type { HeaderNavKey } from './data/terms';
 import { Header, type HeroThemeMode } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { ModelShowcaseSection } from './components/ModelShowcaseSection';
 import { StoreProductsSection } from './components/StoreProductsSection';
+import { FooterSection } from './components/FooterSection';
+import { TermsPage } from './components/TermsPage';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { AdminPanel } from './components/AdminPanel';
-import { CartDrawer } from './components/CartDrawer';
+import { LoginPage } from './components/LoginPage';
+import { CartOrdersPage } from './components/CartOrdersPage';
 import { QuickViewModal } from './components/QuickViewModal';
 import { SavedDrawer } from './components/SavedDrawer';
 import { useLiquidButtonFX } from './hooks/useLiquidButtonFX';
-import { fetchStorefront } from './services/storeApi';
-import type { StoreCategory, StoreProduct } from './types/store';
+import { animateFlyToCart } from './utils/flyToCart';
+import {
+  fetchCustomerAuthStatus,
+  fetchStorefront,
+  fetchUserCart,
+  logoutCustomer,
+  saveUserCart,
+} from './services/storeApi';
+import type {
+  CustomerUser,
+  OrderItem,
+  StoreCategory,
+  StoreProduct,
+} from './types/store';
 
-const CART_STORAGE_KEY = 'keno_store_cart_v1';
 const SAVED_STORAGE_KEY = 'keno_store_saved_v1';
 
 function readStored<T>(key: string, fallback: T): T {
@@ -36,20 +48,37 @@ function readStored<T>(key: string, fallback: T): T {
   }
 }
 
-function isAdminPath(pathname: string): boolean {
+type AppRoute = 'home' | 'admin' | 'terms' | 'login' | 'cart';
+
+function resolveRoute(pathname: string): AppRoute {
   const normalized = pathname.replace(/\/+$/, '');
-  return normalized === '/admin';
+  if (normalized === '/admin') return 'admin';
+  if (normalized === '/terms' || normalized === '/terms-and-conditions') return 'terms';
+  if (normalized === '/login') return 'login';
+  if (normalized === '/cart' || normalized === '/orders') return 'cart';
+  return 'home';
 }
+
+type PendingAction =
+  | { kind: 'add'; item: Omit<OrderItem, 'quantity'>; goToCart?: boolean }
+  | { kind: 'openCart'; tab: 'cart' | 'orders' }
+  | null;
 
 export default function App() {
   useLiquidButtonFX();
 
-  const [routeIsAdmin, setRouteIsAdmin] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? isAdminPath(window.location.pathname) : false
+  const [route, setRoute] = useState<AppRoute>(() =>
+    typeof window !== 'undefined' ? resolveRoute(window.location.pathname) : 'home'
+  );
+  const [cartInitialTab, setCartInitialTab] = useState<'cart' | 'orders'>(() =>
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/orders'
+      ? 'orders'
+      : 'cart'
   );
 
   const [themeMode, setThemeMode] = useState<HeroThemeMode>('night');
-  const [activeCategory, setActiveCategory] = useState<NavCategory>('Home');
+  const [activeNav, setActiveNav] = useState<HeaderNavKey>('hero');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Storefront database state (categories in exact admin drag order + public products)
@@ -61,15 +90,41 @@ export default function App() {
     null
   );
 
-  const [cart, setCart] = useState<CartItem[]>(() => readStored(CART_STORAGE_KEY, []));
+  // Customer auth state
+  const [currentUser, setCurrentUser] = useState<CustomerUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [oauthProviders, setOauthProviders] = useState<{
+    google: boolean;
+    facebook: boolean;
+  }>({ google: false, facebook: false });
+  const [loginReason, setLoginReason] = useState<string | null>(null);
+  const pendingActionRef = useRef<PendingAction>(null);
+
+  // Server-synced cart (only populated when customer is signed in)
+  const [cart, setCart] = useState<OrderItem[]>([]);
+  const [cartBump, setCartBump] = useState(false);
+
   const [savedIds, setSavedIds] = useState<string[]>(() =>
     readStored(SAVED_STORAGE_KEY, [])
   );
-
-  const [cartOpen, setCartOpen] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   const [quickViewProduct, setQuickViewProduct] = useState<ProductItem | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    window.setTimeout(() => {
+      setToast((curr) => (curr === message ? null : curr));
+    }, 2600);
+  }, []);
+
+  const triggerCartBump = useCallback(() => {
+    setCartBump(false);
+    window.requestAnimationFrame(() => {
+      setCartBump(true);
+      window.setTimeout(() => setCartBump(false), 500);
+    });
+  }, []);
 
   const loadStorefront = useCallback(async () => {
     setStoreLoading(true);
@@ -88,34 +143,75 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!routeIsAdmin) {
+    if (route === 'home') {
       void loadStorefront();
     }
-  }, [routeIsAdmin, loadStorefront]);
+  }, [route, loadStorefront]);
+
+  // Initial customer session check
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const status = await fetchCustomerAuthStatus();
+        if (!active) return;
+        setOauthProviders(status.providers);
+        if (status.authenticated && status.user) {
+          setCurrentUser(status.user);
+          try {
+            const serverCart = await fetchUserCart();
+            if (active) setCart(serverCart);
+          } catch {
+            // ignore transient cart load failure
+          }
+        }
+      } catch {
+        // leave signed out
+      } finally {
+        if (active) setAuthChecked(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handlePopState = () => {
-      setRouteIsAdmin(isAdminPath(window.location.pathname));
+      const next = resolveRoute(window.location.pathname);
+      setRoute(next);
+      if (window.location.pathname.replace(/\/+$/, '') === '/orders') {
+        setCartInitialTab('orders');
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const navigateTo = useCallback((path: '/' | '/admin') => {
-    if (window.location.pathname !== path) {
-      window.history.pushState({}, '', path);
-    }
-    setRouteIsAdmin(path === '/admin');
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
+  const navigateTo = useCallback(
+    (path: '/' | '/admin' | '/terms' | '/login' | '/cart' | '/orders') => {
+      if (window.location.pathname !== path) {
+        window.history.pushState({}, '', path);
+      }
+      if (path === '/orders') setCartInitialTab('orders');
+      if (path === '/cart') setCartInitialTab('cart');
+      const nextRoute = resolveRoute(path);
+      setRoute(nextRoute);
+      if (nextRoute === 'terms') setActiveNav('terms');
+      if (nextRoute === 'home') setActiveNav('hero');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    []
+  );
 
+  // Redirect logged-out users away from /cart straight to /login
   useEffect(() => {
-    try {
-      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
-    } catch {
-      // ignore storage quota errors
+    if (authChecked && route === 'cart' && !currentUser) {
+      pendingActionRef.current = { kind: 'openCart', tab: cartInitialTab };
+      setLoginReason('Sign in to view your cart and track your orders.');
+      navigateTo('/login');
     }
-  }, [cart]);
+  }, [authChecked, route, currentUser, cartInitialTab, navigateTo]);
 
   useEffect(() => {
     try {
@@ -130,7 +226,6 @@ export default function App() {
       if (e.key === 'Escape') {
         setQuickViewProduct(null);
         setSelectedStoreProduct(null);
-        setCartOpen(false);
         setSavedOpen(false);
       }
     };
@@ -138,43 +233,163 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const showToast = (message: string) => {
-    setToast(message);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === message ? null : curr));
-    }, 2400);
-  };
+  const syncCartToServer = useCallback(async (nextCart: OrderItem[]) => {
+    try {
+      await saveUserCart(nextCart);
+    } catch {
+      // non-fatal background sync error
+    }
+  }, []);
 
-  const upsertCartItem = (item: Omit<CartItem, 'quantity'>) => {
-    setCart((prev) => {
-      const existing = prev.find((i) => i.key === item.key);
+  const mergeCartItem = useCallback(
+    (current: OrderItem[], item: Omit<OrderItem, 'quantity'>): OrderItem[] => {
+      const existing = current.find((i) => i.key === item.key);
       if (existing) {
-        return prev.map((i) =>
-          i.key === item.key ? { ...i, quantity: i.quantity + 1 } : i
+        return current.map((i) =>
+          i.key === item.key ? { ...i, quantity: Math.min(i.quantity + 1, 50) } : i
         );
       }
-      return [...prev, { ...item, quantity: 1 }];
-    });
-  };
+      return [...current, { ...item, quantity: 1 }];
+    },
+    []
+  );
 
-  const handleAddStoreProductToCart = (product: StoreProduct, size: SizeOption) => {
-    upsertCartItem({
-      key: `${product.id}__${size}`,
-      productId: product.id,
-      name: product.name,
-      colorName: 'Standard',
-      colorHex: '#2563eb',
-      size,
-      price: product.price,
-      image: product.coverImage,
-    });
-    showToast(`Added ${product.name} (${size}) to bag`);
+  const addItemWithAuthGate = useCallback(
+    (
+      item: Omit<OrderItem, 'quantity'>,
+      sourceEl: HTMLElement | null,
+      options?: { goToCart?: boolean }
+    ) => {
+      if (!currentUser) {
+        pendingActionRef.current = {
+          kind: 'add',
+          item,
+          goToCart: options?.goToCart,
+        };
+        setSelectedStoreProduct(null);
+        setQuickViewProduct(null);
+        setLoginReason(`Sign in to add "${item.name}" to your cart and place orders.`);
+        navigateTo('/login');
+        return;
+      }
+
+      const nextCart = mergeCartItem(cart, item);
+      setCart(nextCart);
+      void syncCartToServer(nextCart);
+
+      if (options?.goToCart) {
+        setSelectedStoreProduct(null);
+        setQuickViewProduct(null);
+        navigateTo('/cart');
+      } else {
+        animateFlyToCart(sourceEl, item.image, triggerCartBump);
+        showToast(`Added ${item.name} (${item.size}) to cart`);
+      }
+    },
+    [currentUser, cart, mergeCartItem, syncCartToServer, navigateTo, triggerCartBump, showToast]
+  );
+
+  const handleAuthenticated = useCallback(
+    async (user: CustomerUser) => {
+      setCurrentUser(user);
+      setLoginReason(null);
+
+      let serverCart: OrderItem[] = [];
+      try {
+        serverCart = await fetchUserCart();
+      } catch {
+        serverCart = [];
+      }
+
+      const pending = pendingActionRef.current;
+      pendingActionRef.current = null;
+
+      if (pending?.kind === 'add') {
+        const merged = mergeCartItem(serverCart, pending.item);
+        setCart(merged);
+        void syncCartToServer(merged);
+        showToast(`Welcome, ${user.name}! Added ${pending.item.name} to cart.`);
+        navigateTo(pending.goToCart ? '/cart' : '/');
+        if (!pending.goToCart) {
+          window.setTimeout(triggerCartBump, 250);
+        }
+        return;
+      }
+
+      setCart(serverCart);
+      showToast(`Signed in as ${user.name}`);
+      if (pending?.kind === 'openCart') {
+        navigateTo(pending.tab === 'orders' ? '/orders' : '/cart');
+      } else {
+        navigateTo('/cart');
+      }
+    },
+    [mergeCartItem, syncCartToServer, showToast, navigateTo, triggerCartBump]
+  );
+
+  const handleSignOut = useCallback(async () => {
+    await logoutCustomer();
+    setCurrentUser(null);
+    setCart([]);
+    showToast('Signed out');
+    navigateTo('/');
+  }, [navigateTo, showToast]);
+
+  const handleOpenCart = useCallback(() => {
+    if (!currentUser) {
+      pendingActionRef.current = { kind: 'openCart', tab: 'cart' };
+      setLoginReason('Sign in to open your cart and view your orders.');
+      navigateTo('/login');
+      return;
+    }
+    navigateTo('/cart');
+  }, [currentUser, navigateTo]);
+
+  const handleOpenAccount = useCallback(() => {
+    if (!currentUser) {
+      pendingActionRef.current = { kind: 'openCart', tab: 'orders' };
+      setLoginReason('Sign in to manage your cart and check order status.');
+      navigateTo('/login');
+      return;
+    }
+    navigateTo('/orders');
+  }, [currentUser, navigateTo]);
+
+  const handleAddStoreProductToCart = (
+    product: StoreProduct,
+    size: SizeOption,
+    sourceEl: HTMLElement | null
+  ) => {
+    addItemWithAuthGate(
+      {
+        key: `${product.id}__${size}`,
+        productId: product.id,
+        name: product.name,
+        colorName: 'Standard',
+        colorHex: '#2563eb',
+        size,
+        price: product.price,
+        image: product.coverImage,
+      },
+      sourceEl
+    );
   };
 
   const handleBuyStoreProductNow = (product: StoreProduct, size: SizeOption) => {
-    handleAddStoreProductToCart(product, size);
-    setSelectedStoreProduct(null);
-    setCartOpen(true);
+    addItemWithAuthGate(
+      {
+        key: `${product.id}__${size}`,
+        productId: product.id,
+        name: product.name,
+        colorName: 'Standard',
+        colorHex: '#2563eb',
+        size,
+        price: product.price,
+        image: product.coverImage,
+      },
+      null,
+      { goToCart: true }
+    );
   };
 
   const handleAddProductToCart = (
@@ -183,17 +398,19 @@ export default function App() {
     size: SizeOption
   ) => {
     const color = product.colors[colorIndex] ?? product.colors[0];
-    upsertCartItem({
-      key: `${product.id}__${color.name}__${size}`,
-      productId: product.id,
-      name: product.name,
-      colorName: color.name,
-      colorHex: color.hex,
-      size,
-      price: product.price,
-      image: product.image,
-    });
-    showToast(`Added ${product.name} (${size}) to bag`);
+    addItemWithAuthGate(
+      {
+        key: `${product.id}__${color.name}__${size}`,
+        productId: product.id,
+        name: product.name,
+        colorName: color.name,
+        colorHex: color.hex,
+        size,
+        price: product.price,
+        image: product.image,
+      },
+      null
+    );
   };
 
   const handleBuyProductNow = (
@@ -201,22 +418,44 @@ export default function App() {
     colorIndex: number,
     size: SizeOption
   ) => {
-    handleAddProductToCart(product, colorIndex, size);
-    setCartOpen(true);
-  };
-
-  const handleUpdateQty = (key: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((item) =>
-          item.key === key ? { ...item, quantity: item.quantity + delta } : item
-        )
-        .filter((item) => item.quantity > 0)
+    const color = product.colors[colorIndex] ?? product.colors[0];
+    addItemWithAuthGate(
+      {
+        key: `${product.id}__${color.name}__${size}`,
+        productId: product.id,
+        name: product.name,
+        colorName: color.name,
+        colorHex: color.hex,
+        size,
+        price: product.price,
+        image: product.image,
+      },
+      null,
+      { goToCart: true }
     );
   };
 
+  const handleUpdateQty = (key: string, delta: number) => {
+    const next = cart
+      .map((item) =>
+        item.key === key
+          ? { ...item, quantity: Math.min(Math.max(item.quantity + delta, 0), 50) }
+          : item
+      )
+      .filter((item) => item.quantity > 0);
+    setCart(next);
+    void syncCartToServer(next);
+  };
+
   const handleRemoveItem = (key: string) => {
-    setCart((prev) => prev.filter((item) => item.key !== key));
+    const next = cart.filter((item) => item.key !== key);
+    setCart(next);
+    void syncCartToServer(next);
+  };
+
+  const handleClearCart = () => {
+    setCart([]);
+    void syncCartToServer([]);
   };
 
   const handleToggleSave = (id: string) => {
@@ -248,35 +487,88 @@ export default function App() {
     );
   }, [selectedStoreProduct, storeCategories]);
 
-  if (routeIsAdmin) {
+  if (route === 'admin') {
     return <AdminPanel onBackToStore={() => navigateTo('/')} />;
   }
+
+  if (route === 'terms') {
+    return <TermsPage onBackToStore={() => navigateTo('/')} />;
+  }
+
+  if (route === 'login') {
+    return (
+      <LoginPage
+        reasonMessage={loginReason}
+        providers={oauthProviders}
+        onBackToStore={() => {
+          pendingActionRef.current = null;
+          setLoginReason(null);
+          navigateTo('/');
+        }}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  if (route === 'cart') {
+    if (!currentUser) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-[#fff5fa] via-[#fdfdff] to-[#e9f2ff]">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#3b82f6]/30 border-t-[#2563eb]" />
+        </div>
+      );
+    }
+    return (
+      <CartOrdersPage
+        user={currentUser}
+        items={cart}
+        initialTab={cartInitialTab}
+        onUpdateQty={handleUpdateQty}
+        onRemoveItem={handleRemoveItem}
+        onClearCart={handleClearCart}
+        onBackToStore={() => navigateTo('/')}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  const handleSelectNav = (nav: HeaderNavKey) => {
+    setActiveNav(nav);
+    if (nav === 'hero') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (nav === 'preview') {
+      scrollToSection('models-3d');
+    } else if (nav === 'products') {
+      scrollToSection('products');
+    } else if (nav === 'terms') {
+      navigateTo('/terms');
+    } else if (nav === 'contact') {
+      scrollToSection('contact');
+    }
+  };
 
   return (
     <div
       className={`min-h-screen transition-colors duration-500 ${
-        themeMode === 'night' ? 'bg-[#0d0a14] text-white' : 'bg-[#f4f8ff] text-[#18181b]'
+        themeMode === 'night' ? 'bg-[#06070c] text-white' : 'bg-[#f4f8ff] text-[#18181b]'
       }`}
     >
       <Header
         themeMode={themeMode}
-        activeCategory={activeCategory}
-        onSelectCategory={(cat) => {
-          setActiveCategory(cat);
-          if (cat === 'Home') {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          } else {
-            scrollToSection('products');
-          }
-        }}
+        activeNav={activeNav}
+        onSelectNav={handleSelectNav}
         cartCount={cartCount}
+        cartBump={cartBump}
         savedCount={savedIds.length}
-        onOpenCart={() => setCartOpen(true)}
+        currentUser={currentUser}
+        onOpenAccount={handleOpenAccount}
+        onOpenCart={handleOpenCart}
         onOpenSaved={() => setSavedOpen(true)}
         searchQuery={searchQuery}
         onSearchChange={(q) => {
           setSearchQuery(q);
           if (q.trim().length === 1) {
+            setActiveNav('products');
             scrollToSection('products');
           }
         }}
@@ -299,35 +591,15 @@ export default function App() {
           error={storeError}
           searchQuery={searchQuery}
           onSelectProduct={setSelectedStoreProduct}
-          onQuickAdd={(prod) => handleAddStoreProductToCart(prod, 'M')}
+          onQuickAdd={(prod, sourceEl) => handleAddStoreProductToCart(prod, 'M', sourceEl)}
           onOpenAdmin={() => navigateTo('/admin')}
         />
       </main>
 
-      <footer className="border-t border-[#fce7f3] bg-white px-5 py-8 text-[#475569] sm:px-8 lg:px-12">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-[#fdeaf2]">
-              <img
-                src={KENO_LOGO_URL}
-                alt="Keno Store"
-                className="h-6 w-6 object-contain mix-blend-multiply"
-              />
-            </span>
-            <span className="font-display text-sm font-extrabold text-[#18181b]">
-              Keno Store<span className="text-[#ec4899]">.</span>
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => navigateTo('/admin')}
-            className="glass-btn glass-btn-blue-liquid rounded-xl px-4 py-2 text-[11px] font-bold uppercase tracking-[0.14em]"
-          >
-            Admin
-          </button>
-        </div>
-      </footer>
+      <FooterSection
+        onOpenTerms={() => navigateTo('/terms')}
+        onOpenAdmin={() => navigateTo('/admin')}
+      />
 
       <ProductDetailModal
         product={selectedStoreProduct}
@@ -337,24 +609,28 @@ export default function App() {
         onBuyNow={handleBuyStoreProductNow}
       />
 
-      <CartDrawer
-        open={cartOpen}
-        onClose={() => setCartOpen(false)}
-        items={cart}
-        onUpdateQty={handleUpdateQty}
-        onRemoveItem={handleRemoveItem}
-        onClearCart={() => setCart([])}
-      />
-
       <SavedDrawer
         open={savedOpen}
         onClose={() => setSavedOpen(false)}
         products={savedProducts}
         onToggleSave={handleToggleSave}
         onMoveToCart={(product, colorIdx, sz) => {
-          handleAddProductToCart(product, colorIdx, sz);
           setSavedOpen(false);
-          setCartOpen(true);
+          const color = product.colors[colorIdx] ?? product.colors[0];
+          addItemWithAuthGate(
+            {
+              key: `${product.id}__${color.name}__${sz}`,
+              productId: product.id,
+              name: product.name,
+              colorName: color.name,
+              colorHex: color.hex,
+              size: sz,
+              price: product.price,
+              image: product.image,
+            },
+            null,
+            { goToCart: true }
+          );
         }}
       />
 

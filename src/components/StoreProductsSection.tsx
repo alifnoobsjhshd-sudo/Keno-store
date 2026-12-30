@@ -9,7 +9,7 @@ interface StoreProductsSectionProps {
   error: string | null;
   searchQuery: string;
   onSelectProduct: (product: StoreProduct) => void;
-  onQuickAdd: (product: StoreProduct) => void;
+  onQuickAdd: (product: StoreProduct, sourceEl: HTMLElement | null) => void;
   onOpenAdmin: () => void;
 }
 
@@ -68,63 +68,63 @@ export function StoreProductsSection({
   return (
     <section
       id="products"
-      className="relative w-full overflow-hidden bg-gradient-to-b from-[#fce7f3] via-[#fff7fb] to-[#ffffff] px-5 py-20 text-[#18181b] sm:px-8 sm:py-24 lg:px-12"
+      className="relative w-full overflow-hidden bg-gradient-to-b from-[#0b0c12] via-[#0e1018] to-[#08090e] px-3 py-16 text-white sm:px-6 sm:py-24 lg:px-10"
       aria-label="Keno Store Products Collection"
     >
-      {/* Subtle balanced pink & blue ambient backdrops */}
+      {/* Restrained dark atmospheric depth halos */}
       <div
-        className="pointer-events-none absolute -left-24 top-24 h-[340px] w-[340px] rounded-full blur-3xl"
+        className="pointer-events-none absolute -left-32 top-20 h-[360px] w-[360px] rounded-full blur-3xl"
         style={{
           background:
-            'radial-gradient(circle, rgba(244,114,182,0.18) 0%, rgba(255,255,255,0) 74%)',
+            'radial-gradient(circle, rgba(59,130,246,0.14) 0%, rgba(11,12,18,0) 74%)',
         }}
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute -right-24 bottom-24 h-[380px] w-[380px] rounded-full blur-3xl"
+        className="pointer-events-none absolute -right-32 bottom-20 h-[360px] w-[360px] rounded-full blur-3xl"
         style={{
           background:
-            'radial-gradient(circle, rgba(59,130,246,0.14) 0%, rgba(255,255,255,0) 74%)',
+            'radial-gradient(circle, rgba(236,72,153,0.12) 0%, rgba(11,12,18,0) 74%)',
         }}
         aria-hidden="true"
       />
 
       <div className="relative z-10 mx-auto max-w-[1440px]">
-        <div className="mb-14 flex flex-col items-center text-center">
-          <p className="text-[11px] font-bold uppercase tracking-[0.26em] text-[#db2777]">
+        <div className="mb-10 flex flex-col items-start text-left sm:mb-12">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#f472b6]">
             Collection
           </p>
-          <h2 className="font-display mt-2 text-[clamp(2.1rem,4vw,3.5rem)] font-black italic leading-[0.98] tracking-[-0.03em] text-[#18181b]">
+          <h2 className="font-display mt-1.5 text-[clamp(1.9rem,3.6vw,3.1rem)] font-extrabold leading-[1.02] tracking-[-0.03em] text-white [text-wrap:balance]">
             Shop the{' '}
-            <span className="bg-gradient-to-r from-[#ec4899] to-[#2563eb] bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-[#f472b6] to-[#60a5fa] bg-clip-text text-transparent">
               Store
             </span>
           </h2>
           {normalizedQuery && (
-            <p className="mt-3 text-sm text-[#52525b]">
-              Showing results for &ldquo;<span className="font-semibold">{searchQuery}</span>&rdquo;
+            <p className="mt-2 text-xs text-slate-400 sm:text-sm">
+              Showing results for &ldquo;<span className="font-semibold text-white">{searchQuery}</span>&rdquo;
             </p>
           )}
         </div>
 
         {loading && (
           <div className="flex justify-center py-20">
-            <div className="h-9 w-9 animate-spin rounded-full border-2 border-[#3b82f6]/30 border-t-[#2563eb]" />
+            <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/15 border-t-[#60a5fa]" />
           </div>
         )}
 
         {error && !loading && (
-          <div className="mx-auto max-w-md rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-center text-sm font-medium text-rose-700">
+          <div className="mx-auto max-w-md rounded-2xl border border-rose-500/30 bg-rose-950/50 px-5 py-4 text-center text-sm font-medium text-rose-200">
             {error}
           </div>
         )}
 
         {!loading && !error && groupedSections.length === 0 && (
-          <div className="mx-auto max-w-md rounded-3xl border border-white/90 bg-white/75 px-6 py-12 text-center shadow-[0_20px_48px_-24px_rgba(37,99,235,0.16)] backdrop-blur-xl">
-            <p className="font-display text-lg font-bold text-[#18181b]">
+          <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-white/[0.04] px-6 py-12 text-center backdrop-blur-xl">
+            <p className="font-display text-lg font-bold text-white">
               {normalizedQuery ? 'No matching pieces found' : 'Products coming soon'}
             </p>
-            <p className="mt-1.5 text-sm text-[#64748b]">
+            <p className="mt-1.5 text-sm text-slate-400">
               {normalizedQuery
                 ? 'Try clearing your search to browse every category.'
                 : 'Add categories and publish products from the admin panel.'}
@@ -133,7 +133,7 @@ export function StoreProductsSection({
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className="glass-btn glass-btn-blue-liquid-active mt-5 inline-flex h-11 items-center rounded-2xl px-6 text-xs font-bold uppercase tracking-[0.14em]"
+                className="glass-btn glass-btn-blue-liquid-active mt-5 inline-flex h-10 items-center rounded-xl px-5 text-xs font-bold tracking-[0.06em]"
               >
                 Open Admin
               </button>
@@ -142,82 +142,80 @@ export function StoreProductsSection({
         )}
 
         {!loading && !error && groupedSections.length > 0 && (
-          <div className="space-y-16 sm:space-y-20">
+          <div className="space-y-12 sm:space-y-14">
             {groupedSections.map((group) => (
               <div key={group.id}>
                 {/* Category Heading */}
-                <div className="mb-7 flex items-baseline justify-between gap-4 border-b border-[#f9a8d4]/45 pb-3.5">
-                  <div className="flex items-center gap-3">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-br from-[#3b82f6] to-[#ec4899]"
-                      aria-hidden="true"
-                    />
-                    <h3 className="font-display text-[clamp(1.5rem,2.6vw,2.2rem)] font-black italic tracking-[-0.02em] text-[#18181b]">
-                      {group.name}
-                    </h3>
-                  </div>
-                  <span className="text-xs font-bold uppercase tracking-[0.16em] text-[#64748b] tabular-nums">
-                    {group.items.length} {group.items.length === 1 ? 'Item' : 'Items'}
+                <div className="mb-4 flex items-baseline justify-between gap-4 border-b border-white/10 pb-2.5 sm:mb-5">
+                  <h3 className="font-display text-lg font-bold tracking-[-0.02em] text-white sm:text-2xl">
+                    {group.name}
+                  </h3>
+                  <span className="text-[11px] font-medium tracking-[0.06em] text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                    {group.items.length} {group.items.length === 1 ? 'item' : 'items'}
                   </span>
                 </div>
 
                 {group.items.length === 0 ? (
-                  <p className="py-6 text-sm text-[#64748b]">New pieces arriving soon.</p>
+                  <p className="py-5 text-xs text-slate-400 sm:text-sm">
+                    New pieces arriving soon.
+                  </p>
                 ) : (
-                  <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  /* Non-scrolling full grid: 3 per line on mobile, 8 per line on desktop */
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-2.5 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 xl:gap-3">
                     {group.items.map((product) => (
                       <article
                         key={product.id}
-                        className="group flex flex-col overflow-hidden rounded-3xl border border-white/90 bg-white/80 shadow-[0_18px_40px_-24px_rgba(37,99,235,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_26px_54px_-22px_rgba(37,99,235,0.28)]"
+                        className="group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141722] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#60a5fa]/45 hover:bg-[#191d2b]"
                       >
                         <button
                           type="button"
                           onClick={() => onSelectProduct(product)}
-                          className="relative aspect-[4/5] w-full overflow-hidden bg-[#fce7f3]/60 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+                          className="relative aspect-[4/5] w-full overflow-hidden bg-[#1e2230] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
                           aria-label={`View ${product.name}`}
                         >
                           <img
                             src={product.coverImage}
                             alt={product.name}
-                            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105"
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105"
                           />
                           {product.videoUrl && (
-                            <span className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-xl bg-[#1d4ed8]/85 text-white backdrop-blur-md">
-                              <Film className="h-4 w-4" />
+                            <span
+                              className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-black/70 text-white backdrop-blur-sm"
+                              title="Includes video"
+                            >
+                              <Film className="h-3 w-3" />
                             </span>
                           )}
                         </button>
 
-                        <div className="flex flex-1 flex-col justify-between gap-4 p-5">
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => onSelectProduct(product)}
-                              className="text-left focus:outline-none"
-                            >
-                              <h4 className="font-display text-lg font-extrabold leading-snug tracking-tight text-[#18181b] transition-colors group-hover:text-[#1d4ed8]">
-                                {product.name}
-                              </h4>
-                            </button>
-                            {product.description && (
-                              <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#64748b]">
-                                {product.description}
-                              </p>
-                            )}
-                          </div>
+                        <div className="flex flex-1 flex-col justify-between gap-1.5 p-2 sm:p-2.5">
+                          <button
+                            type="button"
+                            onClick={() => onSelectProduct(product)}
+                            className="text-left focus:outline-none"
+                          >
+                            <h4 className="truncate font-display text-[11px] font-semibold leading-tight text-white transition-colors group-hover:text-[#93c5fd] sm:text-xs">
+                              {product.name}
+                            </h4>
+                          </button>
 
-                          <div className="flex items-center justify-between gap-3 pt-1">
-                            <span className="font-display text-xl font-extrabold text-[#18181b] tabular-nums">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-display text-[11px] font-bold text-slate-100 tabular-nums sm:text-xs">
                               {formatPrice(product.price)}
                             </span>
 
                             <button
                               type="button"
-                              onClick={() => onQuickAdd(product)}
-                              className="glass-btn glass-btn-blue-liquid inline-flex h-10 items-center gap-1.5 rounded-xl px-4 text-[11px] font-bold uppercase tracking-[0.12em] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]"
+                              onClick={(e) => {
+                                const card = e.currentTarget.closest('article');
+                                const imgEl = card?.querySelector('img') ?? e.currentTarget;
+                                onQuickAdd(product, imgEl);
+                              }}
+                              aria-label={`Add ${product.name} to bag`}
+                              className="glass-btn glass-btn-blue-liquid flex h-6 w-6 shrink-0 items-center justify-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8] sm:h-7 sm:w-7 sm:rounded-lg"
                             >
-                              <Plus className="h-3.5 w-3.5" />
-                              <span>Add</span>
+                              <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                             </button>
                           </div>
                         </div>

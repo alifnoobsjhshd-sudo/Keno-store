@@ -2,29 +2,63 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
+  CustomerAuthProvider,
+  CustomerUser,
+  OrderItem,
+  OrderStatus,
   ProductVisibility,
   StoreCategory,
+  StoreOrder,
   StoreProduct,
 } from '../src/types/store.ts';
 import {
   isPostgresEnabled,
   pgCreateCategory,
+  pgCreateOrder,
   pgCreateProduct,
+  pgCreateUser,
+  pgCreateUserSession,
   pgDeleteCategory,
   pgDeleteProduct,
+  pgDeleteUserSession,
+  pgFindUserByEmail,
+  pgFindUserById,
   pgGetAdminPasswordHash,
+  pgGetUserBySessionTokenHash,
+  pgGetUserCart,
+  pgListAllOrders,
   pgListCategories,
+  pgListOrdersByUser,
   pgListProducts,
   pgReorderCategories,
+  pgSaveUserCart,
   pgSetAdminPasswordHash,
   pgUpdateCategory,
+  pgUpdateOrderEmailFlags,
+  pgUpdateOrderStatus,
   pgUpdateProduct,
+  pgUpsertOAuthUser,
 } from './postgres.ts';
+
+interface StoredUserRecord extends CustomerUser {
+  passwordHash: string | null;
+  providerId: string | null;
+}
+
+interface StoredUserSession {
+  tokenHash: string;
+  userId: string;
+  expiresAt: string;
+}
 
 interface StoreDatabase {
   adminPasswordHash: string | null;
   categories: StoreCategory[];
   products: StoreProduct[];
+  users: StoredUserRecord[];
+  sessions: StoredUserSession[];
+  carts: Record<string, OrderItem[]>;
+  orders: StoreOrder[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -38,6 +72,10 @@ function createSeedData(): StoreDatabase {
     adminPasswordHash: null,
     categories: [],
     products: [],
+    users: [],
+    sessions: [],
+    carts: {},
+    orders: [],
   };
 }
 
@@ -51,6 +89,13 @@ async function ensureDbFile(): Promise<StoreDatabase> {
         typeof parsed.adminPasswordHash === 'string' ? parsed.adminPasswordHash : null,
       categories: Array.isArray(parsed.categories) ? parsed.categories : [],
       products: Array.isArray(parsed.products) ? parsed.products : [],
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+      carts:
+        parsed.carts && typeof parsed.carts === 'object' && !Array.isArray(parsed.carts)
+          ? parsed.carts
+          : {},
+      orders: Array.isArray(parsed.orders) ? parsed.orders : [],
     };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
@@ -293,3 +338,221 @@ export async function deleteProduct(id: string): Promise<boolean> {
     return true;
   });
 }
+
+// --- CUSTOMERS, SESSIONS, CARTS & ORDERS ---
+
+function toPublicUser(record: StoredUserRecord): CustomerUser {
+  return {
+    id: record.id,
+    email: record.email,
+    name: record.name,
+    provider: record.provider,
+    avatarUrl: record.avatarUrl,
+    createdAt: record.createdAt,
+  };
+}
+
+export async function createUser(input: {
+  email: string;
+  name: string;
+  passwordHash: string | null;
+  provider: CustomerAuthProvider;
+  providerId?: string | null;
+  avatarUrl?: string | null;
+}): Promise<CustomerUser> {
+  if (isPostgresEnabled()) return pgCreateUser(input);
+  return runMutation((db) => {
+    const email = input.email.toLowerCase();
+    if (db.users.some((u) => u.email === email)) {
+      const err = new Error('An account with this email already exists.') as Error & {
+        code?: string;
+      };
+      err.code = '23505';
+      throw err;
+    }
+    const record: StoredUserRecord = {
+      id: `usr_${crypto.randomBytes(8).toString('hex')}`,
+      email,
+      name: input.name,
+      passwordHash: input.passwordHash,
+      provider: input.provider,
+      providerId: input.providerId ?? null,
+      avatarUrl: input.avatarUrl ?? null,
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(record);
+    return toPublicUser(record);
+  });
+}
+
+export async function findUserByEmail(
+  email: string
+): Promise<{ user: CustomerUser; passwordHash: string | null } | null> {
+  if (isPostgresEnabled()) return pgFindUserByEmail(email);
+  const db = await ensureDbFile();
+  const normalized = email.toLowerCase();
+  const found = db.users.find((u) => u.email === normalized);
+  if (!found) return null;
+  return { user: toPublicUser(found), passwordHash: found.passwordHash };
+}
+
+export async function findUserById(id: string): Promise<CustomerUser | null> {
+  if (isPostgresEnabled()) return pgFindUserById(id);
+  const db = await ensureDbFile();
+  const found = db.users.find((u) => u.id === id);
+  return found ? toPublicUser(found) : null;
+}
+
+export async function upsertOAuthUser(input: {
+  provider: 'google' | 'facebook';
+  providerId: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+}): Promise<CustomerUser> {
+  if (isPostgresEnabled()) return pgUpsertOAuthUser(input);
+  return runMutation((db) => {
+    const normalized = input.email.toLowerCase();
+    const existing = db.users.find((u) => u.email === normalized);
+    if (existing) {
+      if (!existing.name) existing.name = input.name;
+      if (input.avatarUrl) existing.avatarUrl = input.avatarUrl;
+      return toPublicUser(existing);
+    }
+    const record: StoredUserRecord = {
+      id: `usr_${crypto.randomBytes(8).toString('hex')}`,
+      email: normalized,
+      name: input.name,
+      passwordHash: null,
+      provider: input.provider,
+      providerId: input.providerId,
+      avatarUrl: input.avatarUrl,
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(record);
+    return toPublicUser(record);
+  });
+}
+
+export async function createUserSession(
+  tokenHash: string,
+  userId: string,
+  expiresAtIso: string
+): Promise<void> {
+  if (isPostgresEnabled()) return pgCreateUserSession(tokenHash, userId, expiresAtIso);
+  await runMutation((db) => {
+    const now = Date.now();
+    // Prune expired sessions opportunistically
+    db.sessions = db.sessions.filter(
+      (s) => new Date(s.expiresAt).getTime() > now
+    );
+    db.sessions.push({ tokenHash, userId, expiresAt: expiresAtIso });
+  });
+}
+
+export async function getUserBySessionTokenHash(
+  tokenHash: string
+): Promise<CustomerUser | null> {
+  if (isPostgresEnabled()) return pgGetUserBySessionTokenHash(tokenHash);
+  const db = await ensureDbFile();
+  const session = db.sessions.find((s) => s.tokenHash === tokenHash);
+  if (!session) return null;
+  if (new Date(session.expiresAt).getTime() <= Date.now()) {
+    await deleteUserSession(tokenHash);
+    return null;
+  }
+  const user = db.users.find((u) => u.id === session.userId);
+  return user ? toPublicUser(user) : null;
+}
+
+export async function deleteUserSession(tokenHash: string): Promise<void> {
+  if (isPostgresEnabled()) return pgDeleteUserSession(tokenHash);
+  await runMutation((db) => {
+    db.sessions = db.sessions.filter((s) => s.tokenHash !== tokenHash);
+  });
+}
+
+export async function getUserCart(userId: string): Promise<OrderItem[]> {
+  if (isPostgresEnabled()) return pgGetUserCart(userId);
+  const db = await ensureDbFile();
+  const items = db.carts[userId];
+  return Array.isArray(items) ? items : [];
+}
+
+export async function saveUserCart(
+  userId: string,
+  items: OrderItem[]
+): Promise<OrderItem[]> {
+  if (isPostgresEnabled()) return pgSaveUserCart(userId, items);
+  return runMutation((db) => {
+    db.carts[userId] = items;
+    return items;
+  });
+}
+
+export async function createOrder(
+  order: Omit<StoreOrder, 'createdAt' | 'updatedAt'>
+): Promise<StoreOrder> {
+  if (isPostgresEnabled()) return pgCreateOrder(order);
+  return runMutation((db) => {
+    const now = new Date().toISOString();
+    const record: StoreOrder = {
+      ...order,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.orders.push(record);
+    return record;
+  });
+}
+
+function sortOrdersRecentFirst(orders: StoreOrder[]): StoreOrder[] {
+  return [...orders].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+export async function listOrdersByUser(userId: string): Promise<StoreOrder[]> {
+  if (isPostgresEnabled()) return pgListOrdersByUser(userId);
+  const db = await ensureDbFile();
+  return sortOrdersRecentFirst(db.orders.filter((o) => o.userId === userId));
+}
+
+export async function listAllOrders(): Promise<StoreOrder[]> {
+  if (isPostgresEnabled()) return pgListAllOrders();
+  const db = await ensureDbFile();
+  return sortOrdersRecentFirst(db.orders);
+}
+
+export async function updateOrderStatus(
+  id: string,
+  status: OrderStatus
+): Promise<StoreOrder | null> {
+  if (isPostgresEnabled()) return pgUpdateOrderStatus(id, status);
+  return runMutation((db) => {
+    const order = db.orders.find((o) => o.id === id);
+    if (!order) return null;
+    order.status = status;
+    order.updatedAt = new Date().toISOString();
+    return order;
+  });
+}
+
+export async function updateOrderEmailFlags(
+  id: string,
+  emailSentCustomer: boolean,
+  emailSentStore: boolean
+): Promise<StoreOrder | null> {
+  if (isPostgresEnabled()) {
+    return pgUpdateOrderEmailFlags(id, emailSentCustomer, emailSentStore);
+  }
+  return runMutation((db) => {
+    const order = db.orders.find((o) => o.id === id);
+    if (!order) return null;
+    order.emailSentCustomer = emailSentCustomer;
+    order.emailSentStore = emailSentStore;
+    order.updatedAt = new Date().toISOString();
+    return order;
+  });
+}
+

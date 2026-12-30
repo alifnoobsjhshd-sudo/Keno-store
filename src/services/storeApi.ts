@@ -1,7 +1,13 @@
 import type {
   AdminAuthStatus,
+  CustomerAuthStatus,
+  CustomerUser,
+  DeliveryArea,
+  OrderItem,
+  OrderStatus,
   ProductVisibility,
   StoreCategory,
+  StoreOrder,
   StoreProduct,
   StorefrontPayload,
 } from '../types/store';
@@ -215,3 +221,135 @@ export async function uploadAdminMedia(
   });
   return parseJsonOrThrow<{ url: string; kind: 'image' | 'video' }>(res);
 }
+
+// --- CUSTOMER AUTH, CART & ORDERS ---
+
+export async function fetchCustomerAuthStatus(): Promise<CustomerAuthStatus> {
+  const res = await fetch('/api/user/auth/status', {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  return parseJsonOrThrow<CustomerAuthStatus>(res);
+}
+
+export async function registerCustomer(payload: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<{ user: CustomerUser }> {
+  const res = await fetch('/api/user/register', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<{ user: CustomerUser }>(res);
+}
+
+export async function loginCustomer(payload: {
+  email: string;
+  password: string;
+}): Promise<{ user: CustomerUser }> {
+  const res = await fetch('/api/user/login', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow<{ user: CustomerUser }>(res);
+}
+
+export async function logoutCustomer(): Promise<void> {
+  await fetch('/api/user/logout', {
+    method: 'POST',
+    credentials: 'include',
+  });
+}
+
+export async function fetchOAuthUrl(
+  provider: 'google' | 'facebook'
+): Promise<string> {
+  const res = await fetch(`/api/user/auth/${provider}/url`, {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ url: string }>(res);
+  return data.url;
+}
+
+export async function fetchUserCart(): Promise<OrderItem[]> {
+  const res = await fetch('/api/cart', {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ items: OrderItem[] }>(res);
+  return data.items;
+}
+
+export async function saveUserCart(items: OrderItem[]): Promise<OrderItem[]> {
+  const res = await fetch('/api/cart', {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  });
+  const data = await parseJsonOrThrow<{ items: OrderItem[] }>(res);
+  return data.items;
+}
+
+export interface PlaceOrderPayload {
+  customerName: string;
+  customerEmail: string;
+  phone: string;
+  deliveryArea: DeliveryArea;
+  deliveryAddress: string;
+  notes?: string;
+  items: OrderItem[];
+}
+
+export async function placeOrder(payload: PlaceOrderPayload): Promise<StoreOrder> {
+  const res = await fetch('/api/orders', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonOrThrow<{ order: StoreOrder }>(res);
+  return data.order;
+}
+
+export async function fetchMyOrders(): Promise<StoreOrder[]> {
+  const res = await fetch('/api/orders/mine', {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ orders: StoreOrder[] }>(res);
+  return data.orders;
+}
+
+export async function fetchAdminOrders(token: string): Promise<StoreOrder[]> {
+  const res = await fetch('/api/admin/orders', {
+    headers: authHeaders(token),
+    cache: 'no-store',
+  });
+  const data = await parseJsonOrThrow<{ orders: StoreOrder[] }>(res);
+  return data.orders;
+}
+
+export async function updateAdminOrderStatus(
+  token: string,
+  id: string,
+  status: OrderStatus
+): Promise<StoreOrder> {
+  const res = await fetch(`/api/admin/orders/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(token),
+    },
+    body: JSON.stringify({ status }),
+  });
+  const data = await parseJsonOrThrow<{ order: StoreOrder }>(res);
+  return data.order;
+}
+

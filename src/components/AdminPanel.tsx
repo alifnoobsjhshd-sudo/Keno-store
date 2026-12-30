@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
+  CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   Film,
@@ -11,11 +13,15 @@ import {
   ImagePlus,
   Lock,
   LogOut,
+  Mail,
+  Package,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   Upload,
   X,
+  XCircle,
 } from 'lucide-react';
 import { KENO_LOGO_URL } from '../data/catalog';
 import {
@@ -25,6 +31,7 @@ import {
   deleteAdminCategory,
   deleteAdminProduct,
   fetchAdminCategories,
+  fetchAdminOrders,
   fetchAdminProducts,
   fetchAdminStatus,
   loginAdmin,
@@ -32,13 +39,16 @@ import {
   renameAdminCategory,
   reorderAdminCategories,
   setupAdminPassword,
+  updateAdminOrderStatus,
   updateAdminProduct,
   uploadAdminMedia,
 } from '../services/storeApi';
 import type {
   AdminAuthStatus,
+  OrderStatus,
   ProductVisibility,
   StoreCategory,
+  StoreOrder,
   StoreProduct,
 } from '../types/store';
 
@@ -46,7 +56,7 @@ interface AdminPanelProps {
   onBackToStore: () => void;
 }
 
-type AdminTab = 'categories' | 'products';
+type AdminTab = 'categories' | 'products' | 'orders';
 
 interface ProductDraft {
   id?: string;
@@ -92,6 +102,9 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('categories');
   const [categories, setCategories] = useState<StoreCategory[]>([]);
   const [products, setProducts] = useState<StoreProduct[]>([]);
+  const [orders, setOrders] = useState<StoreOrder[]>([]);
+  const [orderFilter, setOrderFilter] = useState<'all' | OrderStatus>('all');
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -148,12 +161,14 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
     setDataLoading(true);
     setBannerError(null);
     try {
-      const [cats, prods] = await Promise.all([
+      const [cats, prods, ords] = await Promise.all([
         fetchAdminCategories(activeToken),
         fetchAdminProducts(activeToken),
+        fetchAdminOrders(activeToken),
       ]);
       setCategories(cats);
       setProducts(prods);
+      setOrders(ords);
     } catch (err) {
       if (handleAuthExpired(err)) return;
       const msg = err instanceof Error ? err.message : 'Could not load store data.';
@@ -162,6 +177,23 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       setDataLoading(false);
     }
   }, [handleAuthExpired]);
+
+  const handleUpdateOrderStatus = async (orderId: string, status: OrderStatus) => {
+    if (!token) return;
+    setUpdatingOrderId(orderId);
+    setBannerError(null);
+    try {
+      const updated = await updateAdminOrderStatus(token, orderId, status);
+      setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      const label = status.charAt(0).toUpperCase() + status.slice(1);
+      showToast(`${updated.orderNumber} marked ${label}`);
+    } catch (err) {
+      if (handleAuthExpired(err)) return;
+      setBannerError(err instanceof Error ? err.message : 'Could not update order status.');
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -234,6 +266,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
     setToken(null);
     setCategories([]);
     setProducts([]);
+    setOrders([]);
     setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
   };
 
@@ -735,7 +768,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                 Keno <span className="text-[#db2777]">Admin</span>
               </p>
               <p className="text-[11px] font-medium text-[#64748b]">
-                {categories.length} Categories · {products.length} Products
+                {categories.length} Categories · {products.length} Products · {orders.length} Orders
               </p>
             </div>
           </div>
@@ -776,8 +809,8 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
           </div>
         )}
 
-        {/* Two Tabs: Category & Product */}
-        <div className="mb-8 flex items-center gap-3">
+        {/* Three Tabs: Category, Product & Orders */}
+        <div className="mb-8 flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={() => setActiveTab('categories')}
@@ -814,6 +847,28 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
             />
             <span>Product</span>
             <span className="text-[11px] opacity-80 tabular-nums">{products.length}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('orders');
+              if (token) void loadAdminData(token);
+            }}
+            className={`glass-btn flex h-12 items-center gap-2.5 rounded-2xl px-6 text-xs font-bold uppercase tracking-[0.14em] ${
+              activeTab === 'orders'
+                ? 'glass-btn-blue-liquid-active'
+                : 'glass-btn-blue-liquid'
+            }`}
+          >
+            <span
+              className={`blue-liquid-dot ${
+                activeTab === 'orders' ? 'blue-liquid-dot-active' : ''
+              }`}
+              aria-hidden="true"
+            />
+            <span>Orders</span>
+            <span className="text-[11px] opacity-80 tabular-nums">{orders.length}</span>
           </button>
         </div>
 
@@ -1096,6 +1151,229 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
             )}
           </section>
         )}
+
+        {/* --- TAB 3: ORDERS --- */}
+        {activeTab === 'orders' && (() => {
+          const visibleOrders =
+            orderFilter === 'all'
+              ? orders
+              : orders.filter((o) => o.status === orderFilter);
+
+          return (
+            <section className="rounded-3xl border border-white/90 bg-white/75 p-5 shadow-[0_24px_60px_-24px_rgba(37,99,235,0.16),inset_0_1.5px_0_rgba(255,255,255,0.98)] backdrop-blur-2xl sm:p-7">
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-2xl font-black italic tracking-[-0.02em] text-[#18181b]">
+                    Orders
+                  </h2>
+                  <p className="mt-1 text-sm text-[#64748b]">
+                    Latest customer orders appear first. Update status to Confirmed or Completed.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => token && void loadAdminData(token)}
+                  disabled={dataLoading}
+                  className="glass-btn glass-btn-blue-liquid inline-flex h-10 items-center gap-2 rounded-xl px-4 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              {/* Filter row */}
+              <div className="mb-5 flex flex-wrap gap-2">
+                {(['all', 'pending', 'confirmed', 'completed', 'cancelled'] as const).map(
+                  (key) => {
+                    const count =
+                      key === 'all'
+                        ? orders.length
+                        : orders.filter((o) => o.status === key).length;
+                    const active = orderFilter === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setOrderFilter(key)}
+                        className={`h-9 rounded-xl border px-3.5 text-xs font-bold capitalize transition-colors ${
+                          active
+                            ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8]'
+                            : 'border-[#e2e8f0] bg-white text-[#475569] hover:border-[#bfdbfe]'
+                        }`}
+                      >
+                        {key} ({count})
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+
+              {dataLoading ? (
+                <div className="flex justify-center py-14">
+                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#3b82f6]/30 border-t-[#2563eb]" />
+                </div>
+              ) : visibleOrders.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#bfdbfe] bg-[#f8fbff] px-6 py-12 text-center">
+                  <p className="text-sm font-semibold text-[#334155]">No orders in this view</p>
+                  <p className="mt-1 text-xs text-[#64748b]">
+                    New customer orders will appear here automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {visibleOrders.map((order) => {
+                    const isUpdating = updatingOrderId === order.id;
+                    const statusBadgeClass =
+                      order.status === 'confirmed'
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : order.status === 'completed'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : order.status === 'cancelled'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200';
+                    const StatusIcon =
+                      order.status === 'confirmed'
+                        ? CheckCircle2
+                        : order.status === 'completed'
+                        ? Package
+                        : order.status === 'cancelled'
+                        ? XCircle
+                        : Clock;
+
+                    return (
+                      <article
+                        key={order.id}
+                        className="rounded-2xl border border-[#e2e8f0] bg-white/95 p-4 shadow-sm sm:p-5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e2e8f0] pb-3.5">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-display text-base font-extrabold text-[#18181b] sm:text-lg">
+                                {order.orderNumber}
+                              </h3>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] ${statusBadgeClass}`}
+                              >
+                                <StatusIcon className="h-3 w-3" />
+                                {order.status}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-[#64748b]">
+                              {new Date(order.createdAt).toLocaleString()} ·{' '}
+                              {order.deliveryArea === 'inside_dhaka'
+                                ? 'Inside Dhaka'
+                                : 'Outside Dhaka'}
+                            </p>
+                          </div>
+
+                          <div className="text-right">
+                            <p className="font-display text-lg font-extrabold text-[#1d4ed8] tabular-nums">
+                              {formatPrice(order.total)}
+                            </p>
+                            <p className="inline-flex items-center gap-1 text-[11px] text-[#64748b]">
+                              <Mail className="h-3 w-3" />
+                              {order.emailSentStore ? 'Emails sent' : 'SMTP pending'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Customer details */}
+                        <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl bg-[#f8fafc] p-3 text-xs text-[#334155] sm:grid-cols-2">
+                          <p>
+                            <span className="font-bold text-[#18181b]">Customer:</span>{' '}
+                            {order.customerName}
+                          </p>
+                          <p>
+                            <span className="font-bold text-[#18181b]">Email:</span>{' '}
+                            {order.customerEmail}
+                          </p>
+                          <p>
+                            <span className="font-bold text-[#18181b]">Phone:</span>{' '}
+                            {order.phone}
+                          </p>
+                          <p className="sm:col-span-2">
+                            <span className="font-bold text-[#18181b]">Address:</span>{' '}
+                            {order.deliveryAddress}
+                          </p>
+                          {order.notes && (
+                            <p className="sm:col-span-2">
+                              <span className="font-bold text-[#18181b]">Notes:</span>{' '}
+                              {order.notes}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Items */}
+                        <div className="mt-3 space-y-2">
+                          {order.items.map((item) => (
+                            <div
+                              key={`${order.id}-${item.key}`}
+                              className="flex items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <img
+                                  src={item.image}
+                                  alt={item.name}
+                                  className="h-10 w-9 shrink-0 rounded-lg bg-[#f1f5f9] object-cover"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-[#18181b]">
+                                    {item.name}
+                                  </p>
+                                  <p className="text-[#64748b]">
+                                    Size {item.size} · Qty {item.quantity}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 font-bold text-[#18181b] tabular-nums">
+                                {formatPrice(item.price * item.quantity)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Status actions */}
+                        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-[#e2e8f0] pt-3">
+                          {order.status !== 'confirmed' && order.status !== 'completed' && (
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => handleUpdateOrderStatus(order.id, 'confirmed')}
+                              className="glass-btn glass-btn-blue-liquid-active h-9 rounded-xl px-4 text-[11px] font-bold uppercase tracking-[0.1em] disabled:opacity-50"
+                            >
+                              {isUpdating ? 'Saving...' : 'Mark Confirmed'}
+                            </button>
+                          )}
+                          {order.status !== 'completed' && (
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => handleUpdateOrderStatus(order.id, 'completed')}
+                              className="inline-flex h-9 items-center rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-[11px] font-bold uppercase tracking-[0.1em] text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              {isUpdating ? 'Saving...' : 'Mark Completed'}
+                            </button>
+                          )}
+                          {order.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => handleUpdateOrderStatus(order.id, 'cancelled')}
+                              className="inline-flex h-9 items-center rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-[11px] font-bold uppercase tracking-[0.1em] text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        })()}
       </main>
 
       {/* --- CATEGORY EDIT / DELETE MODAL --- */}

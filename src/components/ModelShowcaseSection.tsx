@@ -451,13 +451,15 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
       />
 
       <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-col items-center">
-        {/* Clean text centered directly above the blue circle */}
-        <h2 className="font-display mb-4 text-center text-[clamp(2rem,4vw,3.5rem)] font-black italic leading-[0.98] tracking-[-0.03em] text-[#18181b] sm:mb-6">
-          How our{' '}
-          <span className="bg-gradient-to-r from-[#ec4899] to-[#db2777] bg-clip-text text-transparent">
-            products look
-          </span>
-        </h2>
+        {/* Section header text positioned on the left side */}
+        <div className="mb-6 w-full self-start text-left sm:mb-8">
+          <h2 className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[0.98] tracking-[-0.03em] text-[#18181b] [text-wrap:balance]">
+            How our{' '}
+            <span className="bg-gradient-to-r from-[#ec4899] to-[#db2777] bg-clip-text text-transparent">
+              products look
+            </span>
+          </h2>
+        </div>
 
         {/* Centered Blue Circle Stage + Right-Side Liquid Glass Model Switcher */}
         <div className="relative flex w-full flex-col items-center justify-center lg:flex-row">

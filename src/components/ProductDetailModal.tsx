@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Film, ShoppingBag, X } from 'lucide-react';
 import type { SizeOption } from '../data/catalog';
 import type { StoreProduct } from '../types/store';
@@ -7,7 +7,11 @@ interface ProductDetailModalProps {
   product: StoreProduct | null;
   categoryName: string;
   onClose: () => void;
-  onAddToBag: (product: StoreProduct, size: SizeOption) => void;
+  onAddToBag: (
+    product: StoreProduct,
+    size: SizeOption,
+    sourceEl: HTMLElement | null
+  ) => void;
   onBuyNow: (product: StoreProduct, size: SizeOption) => void;
 }
 
@@ -26,6 +30,7 @@ export function ProductDetailModal({
 }: ProductDetailModalProps) {
   const [selectedSize, setSelectedSize] = useState<SizeOption>('M');
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
+  const mediaContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActiveMediaIdx(0);
@@ -78,7 +83,10 @@ export function ProductDetailModal({
 
         {/* Left: Cover + Gallery + Video Viewer */}
         <div className="flex flex-col gap-3 bg-[#fff5fa] p-5 md:col-span-7 md:p-6">
-          <div className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl bg-[#fce7f3]/70">
+          <div
+            ref={mediaContainerRef}
+            className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl bg-[#fce7f3]/70"
+          >
             {activeMedia?.kind === 'video' ? (
               <video
                 src={activeMedia.url}
@@ -176,7 +184,7 @@ export function ProductDetailModal({
           <div className="flex flex-col gap-2.5 pt-2">
             <button
               type="button"
-              onClick={() => onAddToBag(product, selectedSize)}
+              onClick={() => onAddToBag(product, selectedSize, mediaContainerRef.current)}
               className="glass-btn glass-btn-blue-liquid-active flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-xs font-bold uppercase tracking-[0.14em]"
             >
               <ShoppingBag className="h-4 w-4" />

@@ -1,8 +1,14 @@
 import crypto from 'node:crypto';
 import pg from 'pg';
 import type {
+  CustomerAuthProvider,
+  CustomerUser,
+  DeliveryArea,
+  OrderItem,
+  OrderStatus,
   ProductVisibility,
   StoreCategory,
+  StoreOrder,
   StoreProduct,
 } from '../src/types/store.ts';
 
@@ -193,6 +199,60 @@ async function runAutoSetup(): Promise<void> {
       );
     `);
 
+    await client.query(`
+      create table if not exists public.users (
+        id text primary key,
+        email text not null unique,
+        name text not null,
+        password_hash text,
+        provider text not null default 'email' check (provider in ('email', 'google', 'facebook')),
+        provider_id text,
+        avatar_url text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+    `);
+
+    await client.query(`
+      create table if not exists public.user_sessions (
+        token_hash text primary key,
+        user_id text not null references public.users(id) on delete cascade,
+        expires_at timestamptz not null,
+        created_at timestamptz not null default now()
+      );
+    `);
+
+    await client.query(`
+      create table if not exists public.user_carts (
+        user_id text primary key references public.users(id) on delete cascade,
+        items_json jsonb not null default '[]'::jsonb,
+        updated_at timestamptz not null default now()
+      );
+    `);
+
+    await client.query(`
+      create table if not exists public.orders (
+        id text primary key,
+        order_number text not null unique,
+        user_id text not null references public.users(id) on delete cascade,
+        customer_email text not null,
+        customer_name text not null,
+        phone text not null,
+        delivery_area text not null check (delivery_area in ('inside_dhaka', 'outside_dhaka')),
+        delivery_address text not null,
+        notes text not null default '',
+        items_json jsonb not null default '[]'::jsonb,
+        subtotal numeric(10, 2) not null default 0,
+        delivery_fee numeric(10, 2) not null default 0,
+        total numeric(10, 2) not null default 0,
+        status text not null default 'pending' check (status in ('pending', 'confirmed', 'completed', 'cancelled')),
+        email_sent_customer boolean not null default false,
+        email_sent_store boolean not null default false,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+    `);
+
     // Execute index statements individually for transaction pooler compatibility
     await client.query(
       `create index if not exists idx_categories_sort_order on public.categories (sort_order asc)`
@@ -205,6 +265,18 @@ async function runAutoSetup(): Promise<void> {
     );
     await client.query(
       `create index if not exists idx_products_visibility on public.products (visibility)`
+    );
+    await client.query(
+      `create index if not exists idx_users_email on public.users (email)`
+    );
+    await client.query(
+      `create index if not exists idx_user_sessions_user_id on public.user_sessions (user_id)`
+    );
+    await client.query(
+      `create index if not exists idx_orders_user_id on public.orders (user_id)`
+    );
+    await client.query(
+      `create index if not exists idx_orders_created_at on public.orders (created_at desc)`
     );
   } finally {
     client.release();
@@ -476,3 +548,309 @@ export async function pgGetMediaFile(id: string): Promise<StoredMedia | null> {
     data: res.rows[0].data as Buffer,
   };
 }
+
+// --- USERS, SESSIONS, CARTS & ORDERS ---
+
+function mapUserRow(row: Record<string, unknown>): CustomerUser {
+  const providerRaw = String(row.provider ?? 'email');
+  const provider: CustomerAuthProvider =
+    providerRaw === 'google' || providerRaw === 'facebook' ? providerRaw : 'email';
+  return {
+    id: String(row.id),
+    email: String(row.email),
+    name: String(row.name),
+    provider,
+    avatarUrl:
+      typeof row.avatar_url === 'string' && row.avatar_url ? row.avatar_url : null,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+  };
+}
+
+function mapOrderRow(row: Record<string, unknown>): StoreOrder {
+  const areaRaw = String(row.delivery_area ?? 'inside_dhaka');
+  const deliveryArea: DeliveryArea =
+    areaRaw === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka';
+  const statusRaw = String(row.status ?? 'pending');
+  const status: OrderStatus =
+    statusRaw === 'confirmed' ||
+    statusRaw === 'completed' ||
+    statusRaw === 'cancelled'
+      ? statusRaw
+      : 'pending';
+  const rawItems = row.items_json;
+  const items: OrderItem[] = Array.isArray(rawItems) ? (rawItems as OrderItem[]) : [];
+
+  return {
+    id: String(row.id),
+    orderNumber: String(row.order_number),
+    userId: String(row.user_id),
+    customerEmail: String(row.customer_email),
+    customerName: String(row.customer_name),
+    phone: String(row.phone),
+    deliveryArea,
+    deliveryAddress: String(row.delivery_address),
+    notes: String(row.notes ?? ''),
+    items,
+    subtotal: Number(row.subtotal ?? 0),
+    deliveryFee: Number(row.delivery_fee ?? 0),
+    total: Number(row.total ?? 0),
+    status,
+    emailSentCustomer: Boolean(row.email_sent_customer),
+    emailSentStore: Boolean(row.email_sent_store),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
+export interface CreateUserInput {
+  email: string;
+  name: string;
+  passwordHash: string | null;
+  provider: CustomerAuthProvider;
+  providerId?: string | null;
+  avatarUrl?: string | null;
+}
+
+export async function pgCreateUser(input: CreateUserInput): Promise<CustomerUser> {
+  await ensurePostgresReady();
+  const id = `usr_${crypto.randomBytes(8).toString('hex')}`;
+  const res = await getPool().query(
+    `insert into public.users (id, email, name, password_hash, provider, provider_id, avatar_url)
+     values ($1, $2, $3, $4, $5, $6, $7)
+     returning id, email, name, provider, avatar_url, created_at`,
+    [
+      id,
+      input.email.toLowerCase(),
+      input.name,
+      input.passwordHash,
+      input.provider,
+      input.providerId ?? null,
+      input.avatarUrl ?? null,
+    ]
+  );
+  return mapUserRow(res.rows[0] as Record<string, unknown>);
+}
+
+export async function pgFindUserByEmail(
+  email: string
+): Promise<{ user: CustomerUser; passwordHash: string | null } | null> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `select id, email, name, password_hash, provider, avatar_url, created_at
+     from public.users
+     where email = $1`,
+    [email.toLowerCase()]
+  );
+  if ((res.rowCount ?? 0) === 0) return null;
+  const row = res.rows[0] as Record<string, unknown>;
+  return {
+    user: mapUserRow(row),
+    passwordHash: typeof row.password_hash === 'string' ? row.password_hash : null,
+  };
+}
+
+export async function pgFindUserById(id: string): Promise<CustomerUser | null> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `select id, email, name, provider, avatar_url, created_at
+     from public.users
+     where id = $1`,
+    [id]
+  );
+  if ((res.rowCount ?? 0) === 0) return null;
+  return mapUserRow(res.rows[0] as Record<string, unknown>);
+}
+
+export async function pgUpsertOAuthUser(input: {
+  provider: 'google' | 'facebook';
+  providerId: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+}): Promise<CustomerUser> {
+  await ensurePostgresReady();
+  const email = input.email.toLowerCase();
+  const existing = await getPool().query(
+    `select id, email, name, provider, avatar_url, created_at
+     from public.users
+     where email = $1`,
+    [email]
+  );
+  if ((existing.rowCount ?? 0) > 0) {
+    const id = String(existing.rows[0].id);
+    const updated = await getPool().query(
+      `update public.users
+       set name = case when coalesce(name, '') = '' then $1 else name end,
+           avatar_url = coalesce($2, avatar_url),
+           updated_at = now()
+       where id = $3
+       returning id, email, name, provider, avatar_url, created_at`,
+      [input.name, input.avatarUrl, id]
+    );
+    return mapUserRow(updated.rows[0] as Record<string, unknown>);
+  }
+  return pgCreateUser({
+    email,
+    name: input.name,
+    passwordHash: null,
+    provider: input.provider,
+    providerId: input.providerId,
+    avatarUrl: input.avatarUrl,
+  });
+}
+
+export async function pgCreateUserSession(
+  tokenHash: string,
+  userId: string,
+  expiresAtIso: string
+): Promise<void> {
+  await ensurePostgresReady();
+  await getPool().query(
+    `insert into public.user_sessions (token_hash, user_id, expires_at)
+     values ($1, $2, $3::timestamptz)`,
+    [tokenHash, userId, expiresAtIso]
+  );
+}
+
+export async function pgGetUserBySessionTokenHash(
+  tokenHash: string
+): Promise<CustomerUser | null> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `select u.id, u.email, u.name, u.provider, u.avatar_url, u.created_at, s.expires_at
+     from public.user_sessions s
+     join public.users u on u.id = s.user_id
+     where s.token_hash = $1`,
+    [tokenHash]
+  );
+  if ((res.rowCount ?? 0) === 0) return null;
+  const row = res.rows[0] as Record<string, unknown>;
+  if (new Date(String(row.expires_at)).getTime() <= Date.now()) {
+    await getPool().query(`delete from public.user_sessions where token_hash = $1`, [
+      tokenHash,
+    ]);
+    return null;
+  }
+  return mapUserRow(row);
+}
+
+export async function pgDeleteUserSession(tokenHash: string): Promise<void> {
+  await ensurePostgresReady();
+  await getPool().query(`delete from public.user_sessions where token_hash = $1`, [
+    tokenHash,
+  ]);
+}
+
+export async function pgGetUserCart(userId: string): Promise<OrderItem[]> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `select items_json from public.user_carts where user_id = $1`,
+    [userId]
+  );
+  if ((res.rowCount ?? 0) === 0) return [];
+  const raw = res.rows[0].items_json;
+  return Array.isArray(raw) ? (raw as OrderItem[]) : [];
+}
+
+export async function pgSaveUserCart(
+  userId: string,
+  items: OrderItem[]
+): Promise<OrderItem[]> {
+  await ensurePostgresReady();
+  await getPool().query(
+    `insert into public.user_carts (user_id, items_json, updated_at)
+     values ($1, $2::jsonb, now())
+     on conflict (user_id)
+     do update set items_json = excluded.items_json, updated_at = now()`,
+    [userId, JSON.stringify(items)]
+  );
+  return items;
+}
+
+export async function pgCreateOrder(
+  order: Omit<StoreOrder, 'createdAt' | 'updatedAt'>
+): Promise<StoreOrder> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `insert into public.orders (
+       id, order_number, user_id, customer_email, customer_name, phone,
+       delivery_area, delivery_address, notes, items_json,
+       subtotal, delivery_fee, total, status, email_sent_customer, email_sent_store
+     ) values (
+       $1, $2, $3, $4, $5, $6,
+       $7, $8, $9, $10::jsonb,
+       $11, $12, $13, $14, $15, $16
+     )
+     returning *`,
+    [
+      order.id,
+      order.orderNumber,
+      order.userId,
+      order.customerEmail,
+      order.customerName,
+      order.phone,
+      order.deliveryArea,
+      order.deliveryAddress,
+      order.notes,
+      JSON.stringify(order.items),
+      order.subtotal,
+      order.deliveryFee,
+      order.total,
+      order.status,
+      order.emailSentCustomer,
+      order.emailSentStore,
+    ]
+  );
+  return mapOrderRow(res.rows[0] as Record<string, unknown>);
+}
+
+export async function pgListOrdersByUser(userId: string): Promise<StoreOrder[]> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `select * from public.orders where user_id = $1 order by created_at desc`,
+    [userId]
+  );
+  return res.rows.map((r) => mapOrderRow(r as Record<string, unknown>));
+}
+
+export async function pgListAllOrders(): Promise<StoreOrder[]> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `select * from public.orders order by created_at desc`
+  );
+  return res.rows.map((r) => mapOrderRow(r as Record<string, unknown>));
+}
+
+export async function pgUpdateOrderStatus(
+  id: string,
+  status: OrderStatus
+): Promise<StoreOrder | null> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `update public.orders
+     set status = $1, updated_at = now()
+     where id = $2
+     returning *`,
+    [status, id]
+  );
+  if ((res.rowCount ?? 0) === 0) return null;
+  return mapOrderRow(res.rows[0] as Record<string, unknown>);
+}
+
+export async function pgUpdateOrderEmailFlags(
+  id: string,
+  emailSentCustomer: boolean,
+  emailSentStore: boolean
+): Promise<StoreOrder | null> {
+  await ensurePostgresReady();
+  const res = await getPool().query(
+    `update public.orders
+     set email_sent_customer = $1, email_sent_store = $2, updated_at = now()
+     where id = $3
+     returning *`,
+    [emailSentCustomer, emailSentStore, id]
+  );
+  if ((res.rowCount ?? 0) === 0) return null;
+  return mapOrderRow(res.rows[0] as Record<string, unknown>);
+}
+

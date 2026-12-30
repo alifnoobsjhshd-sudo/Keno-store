@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
 import {
   claimFirstRunPassword,
   clearFailedAttempts,
@@ -17,15 +18,26 @@ import {
 } from './server/auth.ts';
 import {
   createCategory,
+  createOrder,
   createProduct,
+  createUser,
   deleteCategory,
   deleteProduct,
+  findUserByEmail,
+  getUserCart,
+  listAllOrders,
   listCategories,
+  listOrdersByUser,
   listProducts,
   reorderCategories,
+  saveUserCart,
   updateCategory,
+  updateOrderEmailFlags,
+  updateOrderStatus,
   updateProduct,
+  upsertOAuthUser,
 } from './server/db.ts';
+import { sendOrderPlacedEmails, sendOrderStatusEmail } from './server/mailer.ts';
 import {
   describeDbError,
   ensurePostgresReady,
@@ -33,7 +45,33 @@ import {
   pgGetMediaFile,
   pgSaveMediaFile,
 } from './server/postgres.ts';
-import type { ProductVisibility } from './src/types/store.ts';
+import {
+  type AuthenticatedRequest,
+  buildFacebookAuthUrl,
+  buildGoogleAuthUrl,
+  clearUserAuthFailures,
+  exchangeFacebookCode,
+  exchangeGoogleCode,
+  getAllowedAppOrigin,
+  getAppBaseUrl,
+  getOAuthProviderStatus,
+  hashPassword,
+  issueUserSession,
+  isUserAuthRateLimited,
+  recordUserAuthFailure,
+  renderOAuthCallbackHtml,
+  requireUser,
+  resolveCustomerUser,
+  revokeCustomerSession,
+  verifyAndConsumeOAuthState,
+  verifyPassword,
+} from './server/userAuth.ts';
+import type {
+  DeliveryArea,
+  OrderItem,
+  OrderStatus,
+  ProductVisibility,
+} from './src/types/store.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
@@ -160,6 +198,7 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(cookieParser());
 
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
 
@@ -280,6 +319,547 @@ async function startServer() {
     } catch (err) {
       console.error('Storefront load error:', err);
       res.status(500).json({ error: describeDbError(err, 'Could not load storefront products.') });
+    }
+  });
+
+  // --- CUSTOMER AUTH API ---
+  const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  const DELIVERY_FEES: Record<DeliveryArea, number> = {
+    inside_dhaka: 2,
+    outside_dhaka: 4,
+  };
+  const VALID_ORDER_STATUSES = new Set<OrderStatus>([
+    'pending',
+    'confirmed',
+    'completed',
+    'cancelled',
+  ]);
+
+  function sanitizeCartItems(raw: unknown): OrderItem[] {
+    if (!Array.isArray(raw)) return [];
+    const clean: OrderItem[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const productId = sanitizeText(rec.productId, 80);
+      const name = sanitizeText(rec.name, 140);
+      const key = sanitizeText(rec.key, 180) || `${productId}-M`;
+      const size = sanitizeText(rec.size, 24) || 'M';
+      const colorName = sanitizeText(rec.colorName, 40) || 'Default';
+      const colorHex = sanitizeText(rec.colorHex, 20) || '#1e293b';
+      const image = sanitizeOptionalMediaUrl(rec.image) ?? '';
+      const price = sanitizePrice(rec.price);
+      const qtyNum = Math.floor(Number(rec.quantity));
+      if (!productId || !name || price === null || !Number.isFinite(qtyNum) || qtyNum < 1) {
+        continue;
+      }
+      clean.push({
+        key,
+        productId,
+        name,
+        size,
+        colorName,
+        colorHex,
+        price,
+        quantity: Math.min(qtyNum, 50),
+        image,
+      });
+      if (clean.length >= 60) break;
+    }
+    return clean;
+  }
+
+  function generateOrderNumber(): string {
+    const now = new Date();
+    const y = String(now.getUTCFullYear()).slice(-2);
+    const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(now.getUTCDate()).padStart(2, '0');
+    const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+    return `KN-${y}${m}${d}-${code}`;
+  }
+
+  app.get('/api/user/auth/status', async (req: Request, res: Response) => {
+    try {
+      const resolved = await resolveCustomerUser(req);
+      res.json({
+        authenticated: Boolean(resolved),
+        user: resolved?.user ?? null,
+        providers: getOAuthProviderStatus(),
+      });
+    } catch (err) {
+      console.error('Customer auth status error:', err);
+      res.status(500).json({ error: describeDbError(err, 'Could not check account status.') });
+    }
+  });
+
+  app.post('/api/user/register', async (req: Request, res: Response) => {
+    try {
+      if (isUserAuthRateLimited(req)) {
+        res.status(429).json({ error: 'Too many attempts. Please wait a few minutes.' });
+        return;
+      }
+      const name = sanitizeText(req.body?.name, 80);
+      const email = sanitizeText(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (!name || name.length < 2) {
+        res.status(400).json({ error: 'Please enter your full name.' });
+        return;
+      }
+      if (!EMAIL_REGEX.test(email)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (password.length < 6 || password.length > 128) {
+        res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+        return;
+      }
+
+      const existing = await findUserByEmail(email);
+      if (existing) {
+        recordUserAuthFailure(req);
+        res.status(409).json({
+          error:
+            existing.user.provider !== 'email'
+              ? `This email is already linked with ${existing.user.provider}. Please sign in with ${existing.user.provider}.`
+              : 'An account with this email already exists. Please sign in instead.',
+        });
+        return;
+      }
+
+      const passwordHash = await hashPassword(password);
+      const user = await createUser({
+        email,
+        name,
+        passwordHash,
+        provider: 'email',
+      });
+      clearUserAuthFailures(req);
+      const token = await issueUserSession(res, user.id);
+      res.status(201).json({ user, token, authenticated: true });
+    } catch (err) {
+      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+      if (code === '23505') {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+      console.error('Customer register error:', err);
+      res.status(500).json({ error: describeDbError(err, 'Could not create account.') });
+    }
+  });
+
+  app.post('/api/user/login', async (req: Request, res: Response) => {
+    try {
+      if (isUserAuthRateLimited(req)) {
+        res.status(429).json({ error: 'Too many failed attempts. Please wait a few minutes.' });
+        return;
+      }
+      const email = sanitizeText(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (!EMAIL_REGEX.test(email) || !password) {
+        res.status(400).json({ error: 'Please enter both your email and password.' });
+        return;
+      }
+
+      const found = await findUserByEmail(email);
+      if (!found || !found.passwordHash) {
+        recordUserAuthFailure(req);
+        res.status(401).json({
+          error:
+            found && found.user.provider !== 'email'
+              ? `Please sign in using ${found.user.provider === 'google' ? 'Google' : 'Facebook'} for this email.`
+              : 'Invalid email or password.',
+        });
+        return;
+      }
+
+      const valid = await verifyPassword(password, found.passwordHash);
+      if (!valid) {
+        recordUserAuthFailure(req);
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      clearUserAuthFailures(req);
+      const token = await issueUserSession(res, found.user.id);
+      res.json({ user: found.user, token, authenticated: true });
+    } catch (err) {
+      console.error('Customer login error:', err);
+      res.status(500).json({ error: describeDbError(err, 'Could not sign in right now.') });
+    }
+  });
+
+  app.post('/api/user/logout', async (req: Request, res: Response) => {
+    try {
+      await revokeCustomerSession(req, res);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Customer logout error:', err);
+      res.status(500).json({ error: 'Could not sign out right now.' });
+    }
+  });
+
+  // --- GOOGLE OAUTH 2.0 POPUP FLOW ---
+  app.get('/api/user/auth/google/url', (req: Request, res: Response) => {
+    const status = getOAuthProviderStatus();
+    if (!status.google) {
+      res.status(503).json({
+        error: 'Google sign-in is not configured yet. Please add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.',
+      });
+      return;
+    }
+    if (!getAppBaseUrl()) {
+      res.status(503).json({ error: 'APP_URL is not configured on the server.' });
+      return;
+    }
+    try {
+      const url = buildGoogleAuthUrl(res);
+      res.json({ url });
+    } catch (err) {
+      console.error('Google auth URL error:', err);
+      res.status(500).json({ error: 'Could not start Google sign-in.' });
+    }
+  });
+
+  app.get(
+    ['/auth/callback/google', '/auth/callback/google/'],
+    async (req: Request, res: Response) => {
+      const targetOrigin = getAllowedAppOrigin(req) || '*';
+      try {
+        if (typeof req.query.error === 'string' && req.query.error) {
+          res
+            .status(200)
+            .send(
+              renderOAuthCallbackHtml({
+                ok: false,
+                provider: 'google',
+                message: 'Google sign-in was cancelled.',
+                targetOrigin,
+              })
+            );
+          return;
+        }
+        const validState = verifyAndConsumeOAuthState(req, res, 'google');
+        if (!validState) {
+          res
+            .status(400)
+            .send(
+              renderOAuthCallbackHtml({
+                ok: false,
+                provider: 'google',
+                message: 'Invalid or expired sign-in session. Please try again.',
+                targetOrigin,
+              })
+            );
+          return;
+        }
+        const code = typeof req.query.code === 'string' ? req.query.code : '';
+        if (!code) {
+          res
+            .status(400)
+            .send(
+              renderOAuthCallbackHtml({
+                ok: false,
+                provider: 'google',
+                message: 'Missing authorization code from Google.',
+                targetOrigin,
+              })
+            );
+          return;
+        }
+        const profile = await exchangeGoogleCode(code);
+        const user = await upsertOAuthUser({
+          provider: 'google',
+          providerId: profile.providerId,
+          email: profile.email,
+          name: profile.name,
+          avatarUrl: profile.avatarUrl,
+        });
+        await issueUserSession(res, user.id);
+        res
+          .status(200)
+          .send(
+            renderOAuthCallbackHtml({
+              ok: true,
+              provider: 'google',
+              message: 'You can return to KenoStores now.',
+              targetOrigin,
+            })
+          );
+      } catch (err) {
+        console.error(
+          'Google OAuth callback error:',
+          err instanceof Error ? err.message : String(err)
+        );
+        res
+          .status(500)
+          .send(
+            renderOAuthCallbackHtml({
+              ok: false,
+              provider: 'google',
+              message:
+                err instanceof Error ? err.message : 'Google sign-in failed. Please try again.',
+              targetOrigin,
+            })
+          );
+      }
+    }
+  );
+
+  // --- FACEBOOK OAUTH 2.0 POPUP FLOW ---
+  app.get('/api/user/auth/facebook/url', (_req: Request, res: Response) => {
+    const status = getOAuthProviderStatus();
+    if (!status.facebook) {
+      res.status(503).json({
+        error:
+          'Facebook sign-in is not configured yet. Please add FACEBOOK_APP_ID and FACEBOOK_APP_SECRET.',
+      });
+      return;
+    }
+    if (!getAppBaseUrl()) {
+      res.status(503).json({ error: 'APP_URL is not configured on the server.' });
+      return;
+    }
+    try {
+      const url = buildFacebookAuthUrl(res);
+      res.json({ url });
+    } catch (err) {
+      console.error('Facebook auth URL error:', err);
+      res.status(500).json({ error: 'Could not start Facebook sign-in.' });
+    }
+  });
+
+  app.get(
+    ['/auth/callback/facebook', '/auth/callback/facebook/'],
+    async (req: Request, res: Response) => {
+      const targetOrigin = getAllowedAppOrigin(req) || '*';
+      try {
+        if (typeof req.query.error === 'string' && req.query.error) {
+          res
+            .status(200)
+            .send(
+              renderOAuthCallbackHtml({
+                ok: false,
+                provider: 'facebook',
+                message: 'Facebook sign-in was cancelled.',
+                targetOrigin,
+              })
+            );
+          return;
+        }
+        const validState = verifyAndConsumeOAuthState(req, res, 'facebook');
+        if (!validState) {
+          res
+            .status(400)
+            .send(
+              renderOAuthCallbackHtml({
+                ok: false,
+                provider: 'facebook',
+                message: 'Invalid or expired sign-in session. Please try again.',
+                targetOrigin,
+              })
+            );
+          return;
+        }
+        const code = typeof req.query.code === 'string' ? req.query.code : '';
+        if (!code) {
+          res
+            .status(400)
+            .send(
+              renderOAuthCallbackHtml({
+                ok: false,
+                provider: 'facebook',
+                message: 'Missing authorization code from Facebook.',
+                targetOrigin,
+              })
+            );
+          return;
+        }
+        const profile = await exchangeFacebookCode(code);
+        const user = await upsertOAuthUser({
+          provider: 'facebook',
+          providerId: profile.providerId,
+          email: profile.email,
+          name: profile.name,
+          avatarUrl: profile.avatarUrl,
+        });
+        await issueUserSession(res, user.id);
+        res
+          .status(200)
+          .send(
+            renderOAuthCallbackHtml({
+              ok: true,
+              provider: 'facebook',
+              message: 'You can return to KenoStores now.',
+              targetOrigin,
+            })
+          );
+      } catch (err) {
+        console.error(
+          'Facebook OAuth callback error:',
+          err instanceof Error ? err.message : String(err)
+        );
+        res
+          .status(500)
+          .send(
+            renderOAuthCallbackHtml({
+              ok: false,
+              provider: 'facebook',
+              message:
+                err instanceof Error
+                  ? err.message
+                  : 'Facebook sign-in failed. Please try again.',
+              targetOrigin,
+            })
+          );
+      }
+    }
+  );
+
+  // --- PROTECTED CUSTOMER CART & ORDER API ---
+  app.get('/api/cart', requireUser, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.customerUser!.id;
+      const items = await getUserCart(userId);
+      res.json({ items });
+    } catch (err) {
+      console.error('Get cart error:', err);
+      res.status(500).json({ error: describeDbError(err, 'Could not load your cart.') });
+    }
+  });
+
+  app.put('/api/cart', requireUser, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.customerUser!.id;
+      const cleanItems = sanitizeCartItems(req.body?.items);
+      const saved = await saveUserCart(userId, cleanItems);
+      res.json({ items: saved });
+    } catch (err) {
+      console.error('Save cart error:', err);
+      res.status(500).json({ error: describeDbError(err, 'Could not save your cart.') });
+    }
+  });
+
+  app.get(
+    '/api/orders/mine',
+    requireUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const orders = await listOrdersByUser(req.customerUser!.id);
+        res.json({ orders });
+      } catch (err) {
+        console.error('List user orders error:', err);
+        res.status(500).json({ error: describeDbError(err, 'Could not load your orders.') });
+      }
+    }
+  );
+
+  app.post('/api/orders', requireUser, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const user = req.customerUser!;
+      const customerName = sanitizeText(req.body?.customerName, 100) || user.name;
+      const customerEmail = (
+        sanitizeText(req.body?.customerEmail, 160) || user.email
+      ).toLowerCase();
+      const phone = sanitizeText(req.body?.phone, 32);
+      const deliveryAddress = sanitizeText(req.body?.deliveryAddress, 500);
+      const notes = sanitizeText(req.body?.notes, 600);
+      const deliveryArea: DeliveryArea =
+        req.body?.deliveryArea === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka';
+
+      if (!customerName || customerName.length < 2) {
+        res.status(400).json({ error: 'Please enter your full name.' });
+        return;
+      }
+      if (!EMAIL_REGEX.test(customerEmail)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (phone.replace(/\D/g, '').length < 8) {
+        res.status(400).json({ error: 'Please enter a valid phone number.' });
+        return;
+      }
+      if (!deliveryAddress || deliveryAddress.length < 6) {
+        res.status(400).json({ error: 'Please enter your full delivery address.' });
+        return;
+      }
+
+      const rawItems =
+        Array.isArray(req.body?.items) && req.body.items.length > 0
+          ? sanitizeCartItems(req.body.items)
+          : await getUserCart(user.id);
+
+      if (rawItems.length === 0) {
+        res.status(400).json({ error: 'Your cart is empty.' });
+        return;
+      }
+
+      // Verify prices against database products so totals are server-authoritative
+      const catalogProducts = await listProducts({ includePrivate: false });
+      const catalogMap = new Map(catalogProducts.map((p) => [p.id, p]));
+      const verifiedItems: OrderItem[] = [];
+      for (const item of rawItems) {
+        const dbProduct = catalogMap.get(item.productId);
+        if (!dbProduct) continue;
+        verifiedItems.push({
+          ...item,
+          name: dbProduct.name,
+          price: dbProduct.price,
+          image: dbProduct.coverImage || item.image,
+        });
+      }
+
+      if (verifiedItems.length === 0) {
+        res.status(400).json({
+          error: 'The selected products are no longer available. Please refresh your cart.',
+        });
+        return;
+      }
+
+      const subtotal = Math.round(
+        verifiedItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100
+      ) / 100;
+      const deliveryFee = DELIVERY_FEES[deliveryArea];
+      const total = Math.round((subtotal + deliveryFee) * 100) / 100;
+
+      const created = await createOrder({
+        id: `ord_${crypto.randomBytes(8).toString('hex')}`,
+        orderNumber: generateOrderNumber(),
+        userId: user.id,
+        customerEmail,
+        customerName,
+        phone,
+        deliveryArea,
+        deliveryAddress,
+        notes,
+        items: verifiedItems,
+        subtotal,
+        deliveryFee,
+        total,
+        status: 'pending',
+        emailSentCustomer: false,
+        emailSentStore: false,
+      });
+
+      // Clear customer cart after successful order placement
+      await saveUserCart(user.id, []);
+
+      // Send customer verification email + kenocontacts@gmail.com notification
+      const emailResult = await sendOrderPlacedEmails(created);
+      const finalOrder =
+        emailResult.emailSentCustomer || emailResult.emailSentStore
+          ? (await updateOrderEmailFlags(
+              created.id,
+              emailResult.emailSentCustomer,
+              emailResult.emailSentStore
+            )) ?? created
+          : created;
+
+      res.status(201).json({ order: finalOrder });
+    } catch (err) {
+      console.error('Create order error:', err);
+      res.status(500).json({ error: describeDbError(err, 'Could not place your order.') });
     }
   });
 
@@ -572,6 +1152,44 @@ async function startServer() {
       res.status(500).json({ error: describeDbError(err, 'Could not delete product.') });
     }
   });
+
+  // --- PROTECTED ADMIN ORDERS API ---
+  app.get('/api/admin/orders', requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      const orders = await listAllOrders();
+      res.json({ orders });
+    } catch (err) {
+      console.error('Admin list orders error:', err);
+      res.status(500).json({ error: describeDbError(err, 'Could not load orders.') });
+    }
+  });
+
+  app.patch(
+    '/api/admin/orders/:id/status',
+    requireAdmin,
+    async (req: Request, res: Response) => {
+      try {
+        const id = sanitizeText(req.params.id, 64);
+        const statusRaw = sanitizeText(req.body?.status, 24) as OrderStatus;
+        if (!id || !VALID_ORDER_STATUSES.has(statusRaw)) {
+          res.status(400).json({ error: 'Invalid order ID or status.' });
+          return;
+        }
+        const updated = await updateOrderStatus(id, statusRaw);
+        if (!updated) {
+          res.status(404).json({ error: 'Order not found.' });
+          return;
+        }
+        if (statusRaw !== 'pending') {
+          void sendOrderStatusEmail(updated, statusRaw);
+        }
+        res.json({ order: updated });
+      } catch (err) {
+        console.error('Admin update order status error:', err);
+        res.status(500).json({ error: describeDbError(err, 'Could not update order status.') });
+      }
+    }
+  );
 
   // Return clean JSON errors for body-parser failures (e.g., payload too large, invalid JSON)
   app.use(
