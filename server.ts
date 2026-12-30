@@ -27,6 +27,7 @@ import {
   updateProduct,
 } from './server/db.ts';
 import {
+  describeDbError,
   ensurePostgresReady,
   isPostgresEnabled,
   pgGetMediaFile,
@@ -199,19 +200,12 @@ async function startServer() {
   );
 
   // Raw binary media upload route MUST be registered before express.json()
+  // Parse any Content-Type so empty/nonstandard browser MIME labels still reach magic-byte validation
   app.post(
     '/api/admin/upload',
     requireAdmin,
     express.raw({
-      type: [
-        'image/jpeg',
-        'image/png',
-        'image/webp',
-        'image/gif',
-        'video/mp4',
-        'video/webm',
-        'video/quicktime',
-      ],
+      type: () => true,
       limit: MAX_VIDEO_BYTES,
     }),
     async (req: Request, res: Response) => {
@@ -268,7 +262,7 @@ async function startServer() {
         });
       } catch (err) {
         console.error('Upload error:', err);
-        res.status(500).json({ error: 'Could not save uploaded file.' });
+        res.status(500).json({ error: describeDbError(err, 'Could not save uploaded file.') });
       }
     }
   );
@@ -285,7 +279,7 @@ async function startServer() {
       res.json({ categories, products });
     } catch (err) {
       console.error('Storefront load error:', err);
-      res.status(500).json({ error: 'Could not load storefront products.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not load storefront products.') });
     }
   });
 
@@ -296,7 +290,7 @@ async function startServer() {
       res.json(status);
     } catch (err) {
       console.error('Auth status error:', err);
-      res.status(500).json({ error: 'Could not check admin status.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not check admin status.') });
     }
   });
 
@@ -318,7 +312,7 @@ async function startServer() {
       res.status(201).json({ token, authenticated: true });
     } catch (err) {
       console.error('Admin setup error:', err);
-      res.status(500).json({ error: 'Could not initialize admin password.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not initialize admin password.') });
     }
   });
 
@@ -356,7 +350,7 @@ async function startServer() {
       res.json({ token, authenticated: true });
     } catch (err) {
       console.error('Admin login error:', err);
-      res.status(500).json({ error: 'Could not sign in right now.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not sign in right now.') });
     }
   });
 
@@ -372,7 +366,7 @@ async function startServer() {
       res.json({ categories });
     } catch (err) {
       console.error('Admin list categories error:', err);
-      res.status(500).json({ error: 'Could not load categories.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not load categories.') });
     }
   });
 
@@ -387,7 +381,7 @@ async function startServer() {
       res.status(201).json({ category });
     } catch (err) {
       console.error('Create category error:', err);
-      res.status(500).json({ error: 'Could not create category.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not create category.') });
     }
   });
 
@@ -404,7 +398,7 @@ async function startServer() {
       res.json({ categories });
     } catch (err) {
       console.error('Reorder categories error:', err);
-      res.status(500).json({ error: 'Could not reorder categories.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not reorder categories.') });
     }
   });
 
@@ -424,7 +418,7 @@ async function startServer() {
       res.json({ category });
     } catch (err) {
       console.error('Update category error:', err);
-      res.status(500).json({ error: 'Could not update category.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not update category.') });
     }
   });
 
@@ -443,7 +437,7 @@ async function startServer() {
       res.json({ ok: true });
     } catch (err) {
       console.error('Delete category error:', err);
-      res.status(500).json({ error: 'Could not delete category.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not delete category.') });
     }
   });
 
@@ -454,7 +448,7 @@ async function startServer() {
       res.json({ products });
     } catch (err) {
       console.error('Admin list products error:', err);
-      res.status(500).json({ error: 'Could not load products.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not load products.') });
     }
   });
 
@@ -492,7 +486,7 @@ async function startServer() {
       res.status(201).json({ product });
     } catch (err) {
       console.error('Create product error:', err);
-      res.status(500).json({ error: 'Could not create product.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not create product.') });
     }
   });
 
@@ -556,7 +550,7 @@ async function startServer() {
       res.json({ product });
     } catch (err) {
       console.error('Update product error:', err);
-      res.status(500).json({ error: 'Could not update product.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not update product.') });
     }
   });
 
@@ -575,9 +569,37 @@ async function startServer() {
       res.json({ ok: true });
     } catch (err) {
       console.error('Delete product error:', err);
-      res.status(500).json({ error: 'Could not delete product.' });
+      res.status(500).json({ error: describeDbError(err, 'Could not delete product.') });
     }
   });
+
+  // Return clean JSON errors for body-parser failures (e.g., payload too large, invalid JSON)
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: Request,
+      res: Response,
+      next: express.NextFunction
+    ) => {
+      if (!err || typeof err !== 'object') {
+        next(err);
+        return;
+      }
+      const errorObj = err as { type?: string; status?: number };
+      if (errorObj.type === 'entity.too.large' || errorObj.status === 413) {
+        res.status(413).json({
+          error: 'File is too large. Images must be 10 MB or less and videos 25–60 MB max.',
+        });
+        return;
+      }
+      if (errorObj.type === 'entity.parse.failed' || errorObj.status === 400) {
+        res.status(400).json({ error: 'Invalid request body.' });
+        return;
+      }
+      next(err);
+    }
+  );
 
   // Never serve SPA HTML for unknown API or upload endpoints
   app.use('/api', (_req: Request, res: Response) => {

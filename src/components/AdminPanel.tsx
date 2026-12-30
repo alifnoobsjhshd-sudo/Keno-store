@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { KENO_LOGO_URL } from '../data/catalog';
 import {
+  ApiError,
   createAdminCategory,
   createAdminProduct,
   deleteAdminCategory,
@@ -98,8 +99,10 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
   // Category UI state
   const [addingCategory, setAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryError, setCategoryError] = useState<string | null>(null);
   const [editingCategory, setEditingCategory] = useState<StoreCategory | null>(null);
   const [editCategoryName, setEditCategoryName] = useState('');
+  const [editCategoryError, setEditCategoryError] = useState<string | null>(null);
   const [confirmDeleteCat, setConfirmDeleteCat] = useState(false);
   const [categorySaving, setCategorySaving] = useState(false);
 
@@ -129,6 +132,18 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
     }, 2600);
   }, []);
 
+  const handleAuthExpired = useCallback((err: unknown): boolean => {
+    if (err instanceof ApiError && err.status === 401) {
+      setProductModalOpen(false);
+      setEditingCategory(null);
+      setToken(null);
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+      setAuthError('Session expired. Please sign in again.');
+      return true;
+    }
+    return false;
+  }, []);
+
   const loadAdminData = useCallback(async (activeToken: string) => {
     setDataLoading(true);
     setBannerError(null);
@@ -140,17 +155,13 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       setCategories(cats);
       setProducts(prods);
     } catch (err) {
+      if (handleAuthExpired(err)) return;
       const msg = err instanceof Error ? err.message : 'Could not load store data.';
-      if (msg.toLowerCase().includes('authentication')) {
-        setToken(null);
-        setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
-      } else {
-        setBannerError(msg);
-      }
+      setBannerError(msg);
     } finally {
       setDataLoading(false);
     }
-  }, []);
+  }, [handleAuthExpired]);
 
   useEffect(() => {
     let active = true;
@@ -229,17 +240,24 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
   // --- CATEGORY ACTIONS ---
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !newCategoryName.trim()) return;
+    if (!token) return;
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      setCategoryError('Please enter a category name.');
+      return;
+    }
     setCategorySaving(true);
+    setCategoryError(null);
     setBannerError(null);
     try {
-      const created = await createAdminCategory(token, newCategoryName.trim());
+      const created = await createAdminCategory(token, trimmed);
       setCategories((prev) => [...prev, created]);
       setNewCategoryName('');
       setAddingCategory(false);
       showToast(`Added "${created.name}"`);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Could not add category.');
+      if (handleAuthExpired(err)) return;
+      setCategoryError(err instanceof Error ? err.message : 'Could not add category.');
     } finally {
       setCategorySaving(false);
     }
@@ -248,25 +266,29 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
   const openEditCategory = (cat: StoreCategory) => {
     setEditingCategory(cat);
     setEditCategoryName(cat.name);
+    setEditCategoryError(null);
     setConfirmDeleteCat(false);
   };
 
   const handleRenameCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !editingCategory || !editCategoryName.trim()) return;
+    if (!token || !editingCategory) return;
+    const trimmed = editCategoryName.trim();
+    if (!trimmed) {
+      setEditCategoryError('Category name cannot be empty.');
+      return;
+    }
     setCategorySaving(true);
+    setEditCategoryError(null);
     setBannerError(null);
     try {
-      const updated = await renameAdminCategory(
-        token,
-        editingCategory.id,
-        editCategoryName.trim()
-      );
+      const updated = await renameAdminCategory(token, editingCategory.id, trimmed);
       setCategories((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       setEditingCategory(null);
       showToast(`Renamed to "${updated.name}"`);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Could not rename category.');
+      if (handleAuthExpired(err)) return;
+      setEditCategoryError(err instanceof Error ? err.message : 'Could not rename category.');
     } finally {
       setCategorySaving(false);
     }
@@ -275,6 +297,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
   const handleDeleteCategory = async () => {
     if (!token || !editingCategory) return;
     setCategorySaving(true);
+    setEditCategoryError(null);
     setBannerError(null);
     try {
       const removedName = editingCategory.name;
@@ -290,7 +313,8 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       setConfirmDeleteCat(false);
       showToast(`Deleted "${removedName}"`);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Could not delete category.');
+      if (handleAuthExpired(err)) return;
+      setEditCategoryError(err instanceof Error ? err.message : 'Could not delete category.');
     } finally {
       setCategorySaving(false);
     }
@@ -309,6 +333,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       showToast('Category order saved');
     } catch (err) {
       setCategories(previous);
+      if (handleAuthExpired(err)) return;
       setBannerError(err instanceof Error ? err.message : 'Could not save order.');
     }
   };
@@ -387,6 +412,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       }
       setDraft((prev) => ({ ...prev, coverImage: uploaded.url }));
     } catch (err) {
+      if (handleAuthExpired(err)) return;
       setModalError(err instanceof Error ? err.message : 'Cover upload failed.');
     } finally {
       setUploadingCover(false);
@@ -407,13 +433,16 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
           urls.push(uploaded.url);
         }
       }
-      if (urls.length > 0) {
-        setDraft((prev) => ({
-          ...prev,
-          galleryImages: [...prev.galleryImages, ...urls].slice(0, 20),
-        }));
+      if (urls.length === 0) {
+        setModalError('Gallery photos must be JPG, PNG, WebP, or GIF image files.');
+        return;
       }
+      setDraft((prev) => ({
+        ...prev,
+        galleryImages: [...prev.galleryImages, ...urls].slice(0, 20),
+      }));
     } catch (err) {
+      if (handleAuthExpired(err)) return;
       setModalError(err instanceof Error ? err.message : 'Gallery upload failed.');
     } finally {
       setUploadingGallery(false);
@@ -434,6 +463,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       }
       setDraft((prev) => ({ ...prev, videoUrl: uploaded.url }));
     } catch (err) {
+      if (handleAuthExpired(err)) return;
       setModalError(err instanceof Error ? err.message : 'Video upload failed.');
     } finally {
       setUploadingVideo(false);
@@ -455,17 +485,21 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
     if (!token) return;
     setModalError(null);
 
-    const priceNum = Number(draft.price);
+    if (!draft.coverImage.trim()) {
+      setModalError('Please upload a cover picture or paste a valid image URL.');
+      return;
+    }
     if (!draft.name.trim()) {
       setModalError('Please enter a product name.');
       return;
     }
-    if (!Number.isFinite(priceNum) || priceNum < 0) {
-      setModalError('Please enter a valid price.');
+    if (draft.price.trim() === '') {
+      setModalError('Please enter a product price.');
       return;
     }
-    if (!draft.coverImage.trim()) {
-      setModalError('Please upload or add a cover image.');
+    const priceNum = Number(draft.price);
+    if (!Number.isFinite(priceNum) || priceNum < 0 || priceNum > 1000000) {
+      setModalError('Please enter a valid price (0 or higher).');
       return;
     }
 
@@ -493,6 +527,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       }
       setProductModalOpen(false);
     } catch (err) {
+      if (handleAuthExpired(err)) return;
       setModalError(err instanceof Error ? err.message : 'Could not save product.');
     } finally {
       setProductSaving(false);
@@ -512,6 +547,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       setConfirmDeleteProd(false);
       showToast(`Deleted "${removedName}"`);
     } catch (err) {
+      if (handleAuthExpired(err)) return;
       setModalError(err instanceof Error ? err.message : 'Could not delete product.');
     } finally {
       setProductSaving(false);
@@ -526,6 +562,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       showToast(`${updated.name} is now ${nextVis}`);
     } catch (err) {
+      if (handleAuthExpired(err)) return;
       setBannerError(err instanceof Error ? err.message : 'Could not update visibility.');
     }
   };
@@ -798,6 +835,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                 onClick={() => {
                   setAddingCategory((prev) => !prev);
                   setNewCategoryName('');
+                  setCategoryError(null);
                 }}
                 className="group glass-btn glass-btn-blue-liquid-active inline-flex h-11 items-center gap-2 rounded-2xl px-5 text-xs font-bold uppercase tracking-[0.14em]"
               >
@@ -809,33 +847,45 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
             {addingCategory && (
               <form
                 onSubmit={handleAddCategory}
-                className="animate-scale-in mb-5 flex flex-col gap-3 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff]/70 p-4 sm:flex-row sm:items-center"
+                noValidate
+                className="animate-scale-in mb-5 space-y-2.5 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff]/70 p-4"
               >
-                <input
-                  type="text"
-                  value={newCategoryName}
-                  onChange={(e) => setNewCategoryName(e.target.value)}
-                  placeholder="Enter category name (e.g., Summer Tees)"
-                  autoFocus
-                  maxLength={80}
-                  className="h-11 flex-1 rounded-xl border border-[#bfdbfe] bg-white px-4 text-sm text-[#18181b] placeholder-[#94a3b8] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
-                />
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={categorySaving || !newCategoryName.trim()}
-                    className="glass-btn glass-btn-blue-liquid-active h-11 rounded-xl px-5 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-50"
-                  >
-                    {categorySaving ? 'Adding...' : 'Save'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAddingCategory(false)}
-                    className="glass-btn glass-btn-day h-11 rounded-xl px-4 text-xs font-bold uppercase tracking-[0.12em]"
-                  >
-                    Cancel
-                  </button>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => {
+                      setNewCategoryName(e.target.value);
+                      if (categoryError) setCategoryError(null);
+                    }}
+                    placeholder="Enter category name (e.g., Summer Tees)"
+                    autoFocus
+                    maxLength={80}
+                    className="h-11 flex-1 rounded-xl border border-[#bfdbfe] bg-white px-4 text-sm text-[#18181b] placeholder-[#94a3b8] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={categorySaving}
+                      className="glass-btn glass-btn-blue-liquid-active h-11 rounded-xl px-5 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-50"
+                    >
+                      {categorySaving ? 'Adding...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCategory(false);
+                        setCategoryError(null);
+                      }}
+                      className="glass-btn glass-btn-day h-11 rounded-xl px-4 text-xs font-bold uppercase tracking-[0.12em]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
+                {categoryError && (
+                  <p className="text-xs font-semibold text-rose-700">{categoryError}</p>
+                )}
               </form>
             )}
 
@@ -1074,7 +1124,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
               </button>
             </div>
 
-            <form onSubmit={handleRenameCategory} className="space-y-4">
+            <form onSubmit={handleRenameCategory} noValidate className="space-y-4">
               <div>
                 <label
                   htmlFor="edit-cat-name"
@@ -1086,12 +1136,21 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                   id="edit-cat-name"
                   type="text"
                   value={editCategoryName}
-                  onChange={(e) => setEditCategoryName(e.target.value)}
+                  onChange={(e) => {
+                    setEditCategoryName(e.target.value);
+                    if (editCategoryError) setEditCategoryError(null);
+                  }}
                   maxLength={80}
                   autoFocus
                   className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-4 text-sm text-[#18181b] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
                 />
               </div>
+
+              {editCategoryError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+                  {editCategoryError}
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-2 pt-2">
                 {!confirmDeleteCat ? (
@@ -1120,6 +1179,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                     type="button"
                     onClick={() => {
                       setEditingCategory(null);
+                      setEditCategoryError(null);
                       setConfirmDeleteCat(false);
                     }}
                     className="glass-btn glass-btn-day h-10 rounded-xl px-4 text-xs font-bold uppercase tracking-[0.1em]"
@@ -1128,7 +1188,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                   </button>
                   <button
                     type="submit"
-                    disabled={categorySaving || !editCategoryName.trim()}
+                    disabled={categorySaving}
                     className="glass-btn glass-btn-blue-liquid-active h-10 rounded-xl px-5 text-xs font-bold uppercase tracking-[0.1em] disabled:opacity-50"
                   >
                     {categorySaving ? 'Saving...' : 'Save'}
@@ -1165,13 +1225,10 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
 
             <form
               onSubmit={handleSaveProduct}
-              className="flex-1 space-y-5 overflow-y-auto px-6 py-5"
+              noValidate
+              className="flex min-h-0 flex-1 flex-col"
             >
-              {modalError && (
-                <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
-                  {modalError}
-                </div>
-              )}
+              <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
 
               {/* Cover Picture */}
               <div>
@@ -1250,6 +1307,12 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                       type="text"
                       value={galleryUrlInput}
                       onChange={(e) => setGalleryUrlInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddGalleryUrl();
+                        }
+                      }}
                       placeholder="Or paste image URL and click Add"
                       className="h-10 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-[#18181b] focus:border-[#2563eb] focus:bg-white focus:outline-none"
                     />
@@ -1359,7 +1422,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                     type="text"
                     value={draft.name}
                     onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-                    placeholder="e.g., Sculpt Heavyweight Tee"
+                    placeholder="e.g., Classic Cotton Tee"
                     maxLength={140}
                     className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-[#18181b] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
                   />
@@ -1430,6 +1493,11 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                       </option>
                     ))}
                   </select>
+                  {categories.length === 0 && (
+                    <p className="mt-1 text-[11px] text-[#64748b]">
+                      Tip: create categories in the Category tab anytime.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1463,50 +1531,64 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                <div>
-                  {draft.id &&
-                    (!confirmDeleteProd ? (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteProd(true)}
-                        className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Delete Product</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleDeleteProduct}
-                        disabled={productSaving}
-                        className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Confirm Delete</span>
-                      </button>
-                    ))}
-                </div>
+              </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setProductModalOpen(false)}
-                    className="glass-btn glass-btn-day h-11 rounded-xl px-5 text-xs font-bold uppercase tracking-[0.12em]"
+              {/* Pinned footer so Save button and validation errors are always visible */}
+              <div className="shrink-0 space-y-3 border-t border-slate-100 bg-white px-6 py-4">
+                {modalError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={productSaving || uploadingCover || uploadingGallery || uploadingVideo}
-                    className="glass-btn glass-btn-blue-liquid-active h-11 rounded-xl px-6 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-50"
-                  >
-                    {productSaving
-                      ? 'Saving...'
-                      : draft.id
-                      ? 'Save Changes'
-                      : 'Add Product'}
-                  </button>
+                    {modalError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    {draft.id &&
+                      (!confirmDeleteProd ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteProd(true)}
+                          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete Product</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleDeleteProduct}
+                          disabled={productSaving}
+                          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Confirm Delete</span>
+                        </button>
+                      ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProductModalOpen(false)}
+                      className="glass-btn glass-btn-day h-11 rounded-xl px-5 text-xs font-bold uppercase tracking-[0.12em]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={productSaving || uploadingCover || uploadingGallery || uploadingVideo}
+                      className="glass-btn glass-btn-blue-liquid-active h-11 rounded-xl px-6 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-50"
+                    >
+                      {productSaving
+                        ? 'Saving...'
+                        : draft.id
+                        ? 'Save Changes'
+                        : 'Add Product'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </form>

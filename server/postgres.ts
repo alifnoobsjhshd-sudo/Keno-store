@@ -37,25 +37,78 @@ export function isPostgresEnabled(): boolean {
   return Boolean(getSupabaseDbUrl());
 }
 
+function buildPoolConfig(connectionString: string): pg.PoolConfig {
+  let cleanUrl = connectionString;
+  let hostname = '';
+
+  try {
+    const parsed = new URL(connectionString);
+    hostname = parsed.hostname.toLowerCase();
+    // Strip sslmode/ssl params so pg doesn't override our explicit SSL config
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslcert');
+    parsed.searchParams.delete('sslkey');
+    parsed.searchParams.delete('sslrootcert');
+    parsed.searchParams.delete('uselibpqcompat');
+    cleanUrl = parsed.toString();
+  } catch {
+    // Keep raw string if URL parsing fails so pg reports the connection error
+  }
+
+  const isLocal =
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    connectionString.includes('localhost') ||
+    connectionString.includes('127.0.0.1');
+
+  // Supabase pooler hosts use a cert chain that fails Node's default trust store
+  // unless the user provides a custom CA or explicitly opts into strict checks.
+  const strictSsl = process.env.SUPABASE_SSL_REJECT_UNAUTHORIZED === 'true';
+
+  return {
+    connectionString: cleanUrl,
+    max: 8,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 12_000,
+    ssl: isLocal ? false : { rejectUnauthorized: strictSsl },
+  };
+}
+
+export function describeDbError(err: unknown, fallback: string): string {
+  if (!err || typeof err !== 'object') return fallback;
+  const code = 'code' in err && typeof err.code === 'string' ? err.code : '';
+  const message = err instanceof Error ? err.message : '';
+
+  if (code === '28P01') {
+    return 'Database authentication failed. Check the password in SUPABASE_DB_URL.';
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    return 'Could not reach the database host. Verify your SUPABASE_DB_URL.';
+  }
+  if (code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || message.includes('timeout')) {
+    return 'Database connection timed out. Use the Supabase Session Pooler URL.';
+  }
+  if (
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    message.toLowerCase().includes('certificate')
+  ) {
+    return 'Database SSL connection failed. Check your Supabase connection string.';
+  }
+  if (code === '42501') {
+    return 'Database user lacks permission to modify tables.';
+  }
+  return fallback;
+}
+
 function getPool(): pg.Pool {
   if (!pool) {
     const connectionString = getSupabaseDbUrl();
     if (!connectionString) {
       throw new Error('SUPABASE_DB_URL is not configured.');
     }
-    const rejectUnauthorized =
-      process.env.SUPABASE_SSL_REJECT_UNAUTHORIZED !== 'false';
-    const isLocal =
-      connectionString.includes('localhost') ||
-      connectionString.includes('127.0.0.1');
-
-    pool = new Pool({
-      connectionString,
-      max: 8,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-      ssl: isLocal ? false : { rejectUnauthorized },
-    });
+    pool = new Pool(buildPoolConfig(connectionString));
   }
   return pool;
 }
@@ -140,139 +193,19 @@ async function runAutoSetup(): Promise<void> {
       );
     `);
 
-    await client.query(`
-      create index if not exists idx_categories_sort_order on public.categories (sort_order asc);
-      create index if not exists idx_products_category_id on public.products (category_id);
-      create index if not exists idx_products_created_at on public.products (created_at desc);
-      create index if not exists idx_products_visibility on public.products (visibility);
-    `);
-
-    // One-time initial seed guarded by sentinel key so user deletions stick forever
-    const sentinel = await client.query(
-      `select value from public.app_settings where key = $1`,
-      ['initial_seed_done']
+    // Execute index statements individually for transaction pooler compatibility
+    await client.query(
+      `create index if not exists idx_categories_sort_order on public.categories (sort_order asc)`
     );
-    if (sentinel.rowCount === 0) {
-      const catCountRes = await client.query(`select count(*)::int as cnt from public.categories`);
-      const prodCountRes = await client.query(`select count(*)::int as cnt from public.products`);
-      const catCount = Number(catCountRes.rows[0]?.cnt ?? 0);
-      const prodCount = Number(prodCountRes.rows[0]?.cnt ?? 0);
-
-      if (catCount === 0 && prodCount === 0) {
-        await client.query('begin');
-        try {
-          const now = Date.now();
-          const seedCategories = [
-            { id: 'cat_tees', name: 'Signature Tees', sortOrder: 0, offset: 600000 },
-            { id: 'cat_hoodies', name: 'Hoodies & Fleece', sortOrder: 1, offset: 500000 },
-            { id: 'cat_essentials', name: 'Coastal Essentials', sortOrder: 2, offset: 400000 },
-          ];
-          for (const c of seedCategories) {
-            const ts = new Date(now - c.offset).toISOString();
-            await client.query(
-              `insert into public.categories (id, name, sort_order, created_at, updated_at)
-               values ($1, $2, $3, $4, $4)
-               on conflict (id) do nothing`,
-              [c.id, c.name, c.sortOrder, ts]
-            );
-          }
-
-          const seedProducts = [
-            {
-              id: 'prod_seed_rose_tee',
-              name: 'Sculpt Heavyweight Tee',
-              description:
-                'Flagship boxy silhouette crafted in 280gsm combed organic cotton with a soft blush pigment dye and structured ribbed neckline.',
-              price: 64,
-              coverImage: '/src/assets/images/keno_tee_rose_editorial_1798602950048.jpg',
-              galleryImages: ['/src/assets/images/keno_tee_pearl_white_1798602948218.jpg'],
-              categoryId: 'cat_tees',
-              offset: 100000,
-            },
-            {
-              id: 'prod_seed_pearl_tee',
-              name: 'Pearl Seam Core Tee',
-              description:
-                'Pure alabaster 260gsm jersey accented with subtle rose interior neck tape and twin-needle shoulder topstitching.',
-              price: 58,
-              coverImage: '/src/assets/images/keno_tee_pearl_white_1798602948218.jpg',
-              galleryImages: ['/src/assets/images/keno_tee_rose_editorial_1798602950048.jpg'],
-              categoryId: 'cat_tees',
-              offset: 180000,
-            },
-            {
-              id: 'prod_seed_blush_hoodie',
-              name: 'Atelier Fleece Hoodie',
-              description:
-                '420gsm brushed cotton fleece hoodie with a clean double-lined hood, matte hardware, and relaxed architectural proportions.',
-              price: 118,
-              coverImage: '/src/assets/images/keno_hoodie_blush_1798602949957.jpg',
-              galleryImages: ['/src/assets/images/keno_crewneck_berry_1798602951710.jpg'],
-              categoryId: 'cat_hoodies',
-              offset: 220000,
-            },
-            {
-              id: 'prod_seed_berry_crew',
-              name: 'Berry Garment-Dyed Crew',
-              description:
-                '400gsm French terry sweatshirt washed for nuanced depth along every ribbed seam, built for effortless transitional layering.',
-              price: 94,
-              coverImage: '/src/assets/images/keno_crewneck_berry_1798602951710.jpg',
-              galleryImages: ['/src/assets/images/keno_hoodie_blush_1798602949957.jpg'],
-              categoryId: 'cat_hoodies',
-              offset: 280000,
-            },
-            {
-              id: 'prod_seed_varsity_k',
-              name: 'Keno Varsity K Shirt',
-              description:
-                'Relaxed cotton-linen coastal button-up finished with our oversized collegiate K back emblem for day-to-night wear.',
-              price: 84,
-              coverImage: '/assets/aistudio/Gemini_Generated_Image_899ab9bff79e48cf_dd7d915a.jpeg',
-              galleryImages: [
-                '/assets/aistudio/Gemini_Generated_Image_0287161e89e1ec56_8ea81c02.jpeg',
-              ],
-              categoryId: 'cat_essentials',
-              offset: 340000,
-            },
-          ];
-
-          for (const p of seedProducts) {
-            const ts = new Date(now - p.offset).toISOString();
-            await client.query(
-              `insert into public.products
-               (id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, created_at, updated_at)
-               values ($1, $2, $3, $4, $5, $6, null, $7, 'public', $8, $8)
-               on conflict (id) do nothing`,
-              [
-                p.id,
-                p.name,
-                p.description,
-                p.price,
-                p.coverImage,
-                p.galleryImages,
-                p.categoryId,
-                ts,
-              ]
-            );
-          }
-
-          await client.query(
-            `insert into public.app_settings (key, value) values ($1, $2) on conflict (key) do nothing`,
-            ['initial_seed_done', 'true']
-          );
-          await client.query('commit');
-        } catch (err) {
-          await client.query('rollback');
-          throw err;
-        }
-      } else {
-        await client.query(
-          `insert into public.app_settings (key, value) values ($1, $2) on conflict (key) do nothing`,
-          ['initial_seed_done', 'true']
-        );
-      }
-    }
+    await client.query(
+      `create index if not exists idx_products_category_id on public.products (category_id)`
+    );
+    await client.query(
+      `create index if not exists idx_products_created_at on public.products (created_at desc)`
+    );
+    await client.query(
+      `create index if not exists idx_products_visibility on public.products (visibility)`
+    );
   } finally {
     client.release();
   }
@@ -440,7 +373,7 @@ export async function pgCreateProduct(input: ProductInput): Promise<StoreProduct
   const res = await getPool().query(
     `insert into public.products
      (id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     values ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9)
      returning id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, created_at, updated_at`,
     [
       id,
@@ -490,7 +423,7 @@ export async function pgUpdateProduct(
          description = $2,
          price = $3,
          cover_image = $4,
-         gallery_images = $5,
+         gallery_images = $5::text[],
          video_url = $6,
          category_id = $7,
          visibility = $8,

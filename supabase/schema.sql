@@ -1,5 +1,12 @@
 -- Keno Store — Supabase PostgreSQL Schema
--- Matches the exact shape used by server/db.ts so you can swap storage directly.
+-- Automatically created on server startup when SUPABASE_DB_URL is set.
+-- No demo categories or products are inserted.
+
+create table if not exists public.app_settings (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
 
 create table if not exists public.categories (
   id text primary key,
@@ -21,6 +28,14 @@ create table if not exists public.products (
   visibility text not null default 'public' check (visibility in ('public', 'private')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
+);
+
+create table if not exists public.media_files (
+  id text primary key,
+  mime_type text not null,
+  data bytea not null,
+  size_bytes integer not null,
+  created_at timestamptz not null default now()
 );
 
 create index if not exists idx_categories_sort_order on public.categories (sort_order asc);

@@ -6,6 +6,15 @@ import type {
   StorefrontPayload,
 } from '../types/store';
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   let payload: unknown = null;
   try {
@@ -18,7 +27,7 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
       payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error: unknown }).error === 'string'
         ? (payload as { error: string }).error
         : `Request failed (${res.status})`;
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return payload as T;
 }
