@@ -1,0 +1,6 @@
+{
+  "name": "Keno Store",
+  "description": "Interactive 3D clothing storefront for Keno Store featuring customizable heavyweight cotton tees in a white and pink liquid glass aesthetic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
