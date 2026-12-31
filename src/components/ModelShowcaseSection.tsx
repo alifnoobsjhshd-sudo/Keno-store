@@ -429,9 +429,29 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
     <section
       ref={sectionRef}
       id="models-3d"
-      className="relative flex min-h-[100svh] w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#fff7fb] via-[#ffffff] to-[#fce7f3] px-5 py-20 text-[#18181b] sm:px-8 lg:px-12"
-      aria-label="How our products look — Interactive 3D showcase"
+      className="relative flex min-h-[100svh] w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#fff7fb] via-[#ffffff] to-[#fce7f3] px-9 py-20 text-[#18181b] sm:px-14 lg:px-16"
+      aria-label="See how our Product looks — Interactive 3D showcase"
     >
+      {/* Twin vertical blue corner framing lines — Left side */}
+      <div
+        className="pointer-events-none absolute left-2.5 top-1/2 h-[84%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#60a5fa]/25 via-[#2563eb] to-[#60a5fa]/25 shadow-[0_0_12px_rgba(37,99,235,0.35)] sm:left-4 sm:w-[2.5px] lg:left-5"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute left-5 top-1/2 h-[54%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#93c5fd]/20 via-[#3b82f6] to-[#93c5fd]/20 shadow-[0_0_10px_rgba(59,130,246,0.28)] sm:left-7 lg:left-9"
+        aria-hidden="true"
+      />
+
+      {/* Twin vertical blue corner framing lines — Right side */}
+      <div
+        className="pointer-events-none absolute right-2.5 top-1/2 h-[84%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#60a5fa]/25 via-[#2563eb] to-[#60a5fa]/25 shadow-[0_0_12px_rgba(37,99,235,0.35)] sm:right-4 sm:w-[2.5px] lg:right-5"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute right-5 top-1/2 h-[54%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#93c5fd]/20 via-[#3b82f6] to-[#93c5fd]/20 shadow-[0_0_10px_rgba(59,130,246,0.28)] sm:right-7 lg:right-9"
+        aria-hidden="true"
+      />
+
       {/* Subtle pink atmospheric studio accents */}
       <div
         className="pointer-events-none absolute -left-32 top-16 h-[380px] w-[380px] rounded-full blur-3xl"
@@ -453,10 +473,15 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
       <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-col items-center">
         {/* Section header text positioned on the left side */}
         <div className="mb-6 w-full self-start text-left sm:mb-8">
-          <h2 className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[0.98] tracking-[-0.03em] text-[#18181b] [text-wrap:balance]">
-            How our{' '}
-            <span className="bg-gradient-to-r from-[#ec4899] to-[#db2777] bg-clip-text text-transparent">
-              products look
+          <h2 className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[0.98] tracking-[-0.03em] [text-wrap:balance]">
+            <span className="bg-gradient-to-r from-[#1d4ed8] to-[#2563eb] bg-clip-text text-transparent">
+              See how our{' '}
+            </span>
+            <span className="bg-gradient-to-r from-[#7c3aed] to-[#9333ea] bg-clip-text text-transparent">
+              Product
+            </span>
+            <span className="bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] bg-clip-text text-transparent">
+              {' '}looks
             </span>
           </h2>
         </div>
@@ -510,41 +535,278 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
             )}
           </div>
 
-          {/* RIGHT SIDE: Animated Blueish Liquid Glass Cloth Name Buttons */}
-          <div className="z-20 mt-6 flex w-full max-w-[340px] flex-wrap items-center justify-center gap-2.5 lg:absolute lg:right-0 lg:top-1/2 lg:mt-0 lg:w-[216px] lg:-translate-y-1/2 lg:flex-col lg:items-stretch xl:w-[244px]">
-            {models.map((model, idx) => {
-              const isActive = idx === activeIndex;
-              return (
-                <button
-                  key={model.id}
-                  type="button"
-                  onClick={() => handleSelectModel(idx)}
-                  aria-pressed={isActive}
-                  className={`group glass-btn flex h-11 items-center justify-between gap-3 rounded-2xl px-4 text-left text-[11px] font-bold uppercase tracking-[0.12em] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8] sm:h-12 sm:px-5 sm:text-xs lg:w-full ${
-                    isActive
-                      ? 'glass-btn-blue-liquid-active'
-                      : 'glass-btn-blue-liquid'
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className={`blue-liquid-dot shrink-0 ${
-                        isActive ? 'blue-liquid-dot-active' : 'group-hover:scale-125'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{model.name}</span>
-                  </span>
-                  <span
-                    className={`hidden text-[11px] font-semibold tabular-nums transition-transform duration-300 group-hover:translate-x-0.5 lg:inline ${
-                      isActive ? 'text-sky-100' : 'text-[#1d4ed8]/70'
+          {/* RIGHT SIDE: Staggered Vertical Orbital Liquid-Glass Circle Switcher (O / offset O / O / offset O / O) */}
+          <div className="relative z-20 mt-8 flex flex-col items-center lg:absolute lg:right-4 lg:top-1/2 lg:mt-0 lg:-translate-y-1/2 xl:right-8">
+            {/* Desktop staggered constellation */}
+            <div className="relative hidden lg:flex lg:w-[290px] lg:flex-col lg:gap-4 xl:w-[320px]">
+              {/* Flowing serpentine connector SVG strictly centered behind the 5 alternating circles */}
+              <svg
+                className="pointer-events-none absolute right-0 top-0 h-full w-[144px] xl:w-[152px]"
+                viewBox="0 0 144 434"
+                fill="none"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="kenoOrbSpineGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#93c5fd" stopOpacity="0.22" />
+                    <stop offset="28%" stopColor="#3b82f6" stopOpacity="0.58" />
+                    <stop offset="52%" stopColor="#ec4899" stopOpacity="0.52" />
+                    <stop offset="76%" stopColor="#38bdf8" stopOpacity="0.58" />
+                    <stop offset="100%" stopColor="#93c5fd" stopOpacity="0.22" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M 41 37 C 76 62, 108 86, 107 127 C 106 168, 41 178, 41 217 C 41 256, 107 266, 107 307 C 107 348, 72 370, 41 397"
+                  stroke="url(#kenoOrbSpineGrad)"
+                  strokeWidth="1.75"
+                  strokeDasharray="4 6"
+                  strokeLinecap="round"
+                />
+              </svg>
+
+              {models.map((model, idx) => {
+                const isActive = idx === activeIndex;
+                const isOffsetRight = idx % 2 === 1;
+
+                return (
+                  <div
+                    key={model.id}
+                    className={`relative flex items-center justify-end ${
+                      isOffsetRight ? 'pr-0' : 'pr-[66px] xl:pr-[74px]'
                     }`}
                   >
-                    {String(idx + 1).padStart(2, '0')}
-                  </span>
-                </button>
-              );
-            })}
+                    {/* Editorial floating label + delicate leader line shown on active orb */}
+                    {isActive && (
+                      <div className="pointer-events-none mr-3 flex items-center gap-2 transition-all duration-300">
+                        <div className="text-right">
+                          <span className="block whitespace-nowrap font-display text-[13px] font-bold leading-tight tracking-[-0.01em] text-[#0f2f6d]">
+                            {model.name}
+                          </span>
+                          <span className="block whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.14em] text-[#db2777]">
+                            {model.category}
+                          </span>
+                        </div>
+                        <span
+                          className="h-px w-6 bg-gradient-to-r from-[#db2777] to-[#2563eb]"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    )}
+
+                    {/* Circular Orb Button */}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectModel(idx)}
+                      aria-pressed={isActive}
+                      aria-label={`Switch to ${model.name}`}
+                      className="group/orb relative flex h-[74px] w-[74px] shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-2"
+                    >
+                      {/* Animated rotating orbital dashed ring on active */}
+                      {isActive && (
+                        <>
+                          <span
+                            className="pointer-events-none absolute -inset-2 rounded-full blur-md"
+                            style={{
+                              background:
+                                'radial-gradient(circle, rgba(56,189,248,0.48) 0%, rgba(236,72,153,0.18) 65%, rgba(255,255,255,0) 100%)',
+                            }}
+                            aria-hidden="true"
+                          />
+                          <svg
+                            className="model-orb-ring-spin pointer-events-none absolute -inset-2.5 h-[calc(100%+20px)] w-[calc(100%+20px)]"
+                            viewBox="0 0 100 100"
+                            aria-hidden="true"
+                          >
+                            <circle
+                              cx="50"
+                              cy="50"
+                              r="46"
+                              fill="none"
+                              stroke="url(#kenoOrbRingActive)"
+                              strokeWidth="1.8"
+                              strokeDasharray="10 7"
+                              strokeLinecap="round"
+                            />
+                            <defs>
+                              <linearGradient id="kenoOrbRingActive" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stopColor="#2563eb" />
+                                <stop offset="50%" stopColor="#38bdf8" />
+                                <stop offset="100%" stopColor="#ec4899" />
+                              </linearGradient>
+                            </defs>
+                          </svg>
+                        </>
+                      )}
+
+                      {/* Liquid Glass Medallion Sphere */}
+                      <span
+                        className={`model-orb-shell relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-full ${
+                          isActive ? 'model-orb-shell-active text-white' : 'text-[#0f2f6d]'
+                        }`}
+                      >
+                        {/* Top curved specular meniscus reflection */}
+                        <span
+                          className="pointer-events-none absolute left-2 right-2 top-1.5 h-[36%] rounded-full"
+                          style={{
+                            background: isActive
+                              ? 'linear-gradient(180deg, rgba(255,255,255,0.52) 0%, rgba(255,255,255,0) 100%)'
+                              : 'linear-gradient(180deg, rgba(255,255,255,0.88) 0%, rgba(255,255,255,0) 100%)',
+                          }}
+                          aria-hidden="true"
+                        />
+
+                        {/* Minimal Garment Silhouette Glyph */}
+                        <svg
+                          viewBox="0 0 28 28"
+                          className="relative z-10 h-6 w-6 transition-transform duration-300 group-hover/orb:scale-110"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          {model.id === 'azure-polo' ? (
+                            <>
+                              <path d="M9 5L5 8l-2 4 4 2 1-2v11h12V12l1 2 4-2-2-4-4-3" />
+                              <path d="M9 5l5 3 5-3M14 8v5" />
+                            </>
+                          ) : model.id === 'emerald-hoodie' ? (
+                            <>
+                              <path d="M10 6a4 4 0 0 1 8 0l4 3 3 7-4 2-1-4v9H8v-9l-1 4-4-2 3-7 4-3z" />
+                              <path d="M11 6.5c1 2 5 2 6 0M11 17h6" />
+                            </>
+                          ) : model.id === 'contour-tee' ? (
+                            <>
+                              <path d="M9 6c1.5 2 8.5 2 10 0l4 2.5 2 4-4 2-1-2v10.5H8V12.5l-1 2-4-2 2-4L9 6z" />
+                              <path d="M11 11.5v7M17 11.5v7" strokeOpacity="0.65" />
+                            </>
+                          ) : model.id === 'heavyweight-tee' ? (
+                            <>
+                              <path d="M8.5 5.5c1.8 2 9.2 2 11 0L24 8l2 5-4.5 2-1.5-2.5v10.5H8V12.5L6.5 15 2 13l2-5 4.5-2.5z" />
+                            </>
+                          ) : (
+                            <path d="M9 6c1.5 1.8 8.5 1.8 10 0l4 2.5 2 4-4 1.8-1-2.3v10.5H8V12l-1 2.3-4-1.8 2-4L9 6z" />
+                          )}
+                        </svg>
+
+                        {/* Micro index numeral + tiny garment swatch dot */}
+                        <span className="relative z-10 mt-0.5 flex items-center gap-1">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full ring-1 ring-white/70"
+                            style={{ backgroundColor: model.colorHex }}
+                            aria-hidden="true"
+                          />
+                          <span
+                            className={`text-[9px] font-bold tracking-[0.06em] tabular-nums ${
+                              isActive ? 'text-sky-100' : 'text-[#1d4ed8]/80'
+                            }`}
+                          >
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                        </span>
+                      </span>
+
+                      {/* Subtle tooltip label on hover for inactive orbs */}
+                      {!isActive && (
+                        <span className="pointer-events-none absolute right-[calc(100%+12px)] hidden whitespace-nowrap rounded-lg bg-[#0f172a]/85 px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-lg backdrop-blur-md transition-all duration-200 group-hover/orb:-translate-x-0.5 group-hover/orb:opacity-100 lg:block">
+                          {model.name}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Mobile & Tablet staggered orbital wave */}
+            <div className="flex flex-col items-center gap-3 lg:hidden">
+              <div className="flex items-center justify-center gap-2.5 sm:gap-3.5">
+                {models.map((model, idx) => {
+                  const isActive = idx === activeIndex;
+                  const isLower = idx % 2 === 1;
+                  return (
+                    <button
+                      key={model.id}
+                      type="button"
+                      onClick={() => handleSelectModel(idx)}
+                      aria-pressed={isActive}
+                      aria-label={`Switch to ${model.name}`}
+                      className={`relative flex h-12 w-12 items-center justify-center rounded-full transition-transform duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] sm:h-14 sm:w-14 ${
+                        isLower ? 'translate-y-4' : '-translate-y-1'
+                      }`}
+                    >
+                      {isActive && (
+                        <span
+                          className="model-orb-ring-spin pointer-events-none absolute -inset-1.5 rounded-full border-[1.5px] border-dashed border-[#2563eb]/75"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span
+                        className={`model-orb-shell relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-full ${
+                          isActive ? 'model-orb-shell-active text-white' : 'text-[#0f2f6d]'
+                        }`}
+                      >
+                        <span
+                          className="pointer-events-none absolute left-1.5 right-1.5 top-1 h-[36%] rounded-full"
+                          style={{
+                            background: isActive
+                              ? 'linear-gradient(180deg, rgba(255,255,255,0.48) 0%, rgba(255,255,255,0) 100%)'
+                              : 'linear-gradient(180deg, rgba(255,255,255,0.88) 0%, rgba(255,255,255,0) 100%)',
+                          }}
+                          aria-hidden="true"
+                        />
+                        <svg
+                          viewBox="0 0 28 28"
+                          className="relative z-10 h-5 w-5 sm:h-[22px] sm:w-[22px]"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          {model.id === 'azure-polo' ? (
+                            <>
+                              <path d="M9 5L5 8l-2 4 4 2 1-2v11h12V12l1 2 4-2-2-4-4-3" />
+                              <path d="M9 5l5 3 5-3M14 8v5" />
+                            </>
+                          ) : model.id === 'emerald-hoodie' ? (
+                            <>
+                              <path d="M10 6a4 4 0 0 1 8 0l4 3 3 7-4 2-1-4v9H8v-9l-1 4-4-2 3-7 4-3z" />
+                              <path d="M11 6.5c1 2 5 2 6 0M11 17h6" />
+                            </>
+                          ) : model.id === 'contour-tee' ? (
+                            <>
+                              <path d="M9 6c1.5 2 8.5 2 10 0l4 2.5 2 4-4 2-1-2v10.5H8V12.5l-1 2-4-2 2-4L9 6z" />
+                              <path d="M11 11.5v7M17 11.5v7" strokeOpacity="0.65" />
+                            </>
+                          ) : model.id === 'heavyweight-tee' ? (
+                            <path d="M8.5 5.5c1.8 2 9.2 2 11 0L24 8l2 5-4.5 2-1.5-2.5v10.5H8V12.5L6.5 15 2 13l2-5 4.5-2.5z" />
+                          ) : (
+                            <path d="M9 6c1.5 1.8 8.5 1.8 10 0l4 2.5 2 4-4 1.8-1-2.3v10.5H8V12l-1 2.3-4-1.8 2-4L9 6z" />
+                          )}
+                        </svg>
+                        <span
+                          className={`relative z-10 text-[8px] font-bold tabular-nums ${
+                            isActive ? 'text-sky-100' : 'text-[#1d4ed8]/80'
+                          }`}
+                        >
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-4 text-center font-display text-sm font-bold text-[#0f2f6d]">
+                {activeModel.name}{' '}
+                <span className="font-sans text-[11px] font-semibold uppercase tracking-[0.12em] text-[#db2777]">
+                  · {activeModel.category}
+                </span>
+              </p>
+            </div>
           </div>
         </div>
 
