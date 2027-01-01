@@ -32,6 +32,7 @@ import {
 import type {
   CustomerUser,
   OrderItem,
+  ProductColorVariant,
   StoreCategory,
   StoreProduct,
 } from './types/store';
@@ -89,6 +90,9 @@ export default function App() {
   const [selectedStoreProduct, setSelectedStoreProduct] = useState<StoreProduct | null>(
     null
   );
+  const [selectedVariantIdForModal, setSelectedVariantIdForModal] = useState<
+    string | null
+  >(null);
 
   // Customer auth state
   const [currentUser, setCurrentUser] = useState<CustomerUser | null>(null);
@@ -357,35 +361,72 @@ export default function App() {
 
   const handleAddStoreProductToCart = (
     product: StoreProduct,
-    size: SizeOption,
-    sourceEl: HTMLElement | null
+    size: string,
+    sourceEl: HTMLElement | null,
+    variant: ProductColorVariant | null = null
   ) => {
+    const resolvedVariant =
+      variant ??
+      (Array.isArray(product.colorVariants) && product.colorVariants.length > 0
+        ? product.colorVariants[0]
+        : null);
+    const colorName = resolvedVariant?.name || 'Standard';
+    const colorHex = resolvedVariant?.hex || '#2563eb';
+    const image = resolvedVariant?.imageUrl || product.coverImage;
+    const resolvedSize =
+      size ||
+      (Array.isArray(product.sizes) && product.sizes.length > 0
+        ? product.sizes.includes('M')
+          ? 'M'
+          : product.sizes[0]
+        : 'M');
+
     addItemWithAuthGate(
       {
-        key: `${product.id}__${size}`,
+        key: `${product.id}__${colorName}__${resolvedSize}`,
         productId: product.id,
         name: product.name,
-        colorName: 'Standard',
-        colorHex: '#2563eb',
-        size,
+        colorName,
+        colorHex,
+        size: resolvedSize,
         price: product.price,
-        image: product.coverImage,
+        image,
       },
       sourceEl
     );
   };
 
-  const handleBuyStoreProductNow = (product: StoreProduct, size: SizeOption) => {
+  const handleBuyStoreProductNow = (
+    product: StoreProduct,
+    size: string,
+    variant: ProductColorVariant | null = null
+  ) => {
+    const resolvedVariant =
+      variant ??
+      (Array.isArray(product.colorVariants) && product.colorVariants.length > 0
+        ? product.colorVariants[0]
+        : null);
+    const colorName = resolvedVariant?.name || 'Standard';
+    const colorHex = resolvedVariant?.hex || '#2563eb';
+    const image = resolvedVariant?.imageUrl || product.coverImage;
+    const resolvedSize =
+      size ||
+      (Array.isArray(product.sizes) && product.sizes.length > 0
+        ? product.sizes.includes('M')
+          ? 'M'
+          : product.sizes[0]
+        : 'M');
+
     addItemWithAuthGate(
       {
-        key: `${product.id}__${size}`,
+        key: `${product.id}__${colorName}__${resolvedSize}`,
         productId: product.id,
         name: product.name,
-        colorName: 'Standard',
-        colorHex: '#2563eb',
-        size,
+        colorName,
+        colorHex,
+        size: resolvedSize,
         price: product.price,
-        image: product.coverImage,
+        image,
       },
       null,
       { goToCart: true }
@@ -590,8 +631,19 @@ export default function App() {
           loading={storeLoading}
           error={storeError}
           searchQuery={searchQuery}
-          onSelectProduct={setSelectedStoreProduct}
-          onQuickAdd={(prod, sourceEl) => handleAddStoreProductToCart(prod, 'M', sourceEl)}
+          onSelectProduct={(prod, variant) => {
+            setSelectedVariantIdForModal(variant?.id ?? null);
+            setSelectedStoreProduct(prod);
+          }}
+          onQuickAdd={(prod, sourceEl, variant) => {
+            const defaultSize =
+              Array.isArray(prod.sizes) && prod.sizes.length > 0
+                ? prod.sizes.includes('M')
+                  ? 'M'
+                  : prod.sizes[0]
+                : 'M';
+            handleAddStoreProductToCart(prod, defaultSize, sourceEl, variant);
+          }}
           onOpenAdmin={() => navigateTo('/admin')}
         />
       </main>
@@ -604,7 +656,11 @@ export default function App() {
       <ProductDetailModal
         product={selectedStoreProduct}
         categoryName={selectedProductCategoryName}
-        onClose={() => setSelectedStoreProduct(null)}
+        initialVariantId={selectedVariantIdForModal}
+        onClose={() => {
+          setSelectedStoreProduct(null);
+          setSelectedVariantIdForModal(null);
+        }}
         onAddToBag={handleAddStoreProductToCart}
         onBuyNow={handleBuyStoreProductNow}
       />

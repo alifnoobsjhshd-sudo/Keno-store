@@ -6,6 +6,7 @@ import type {
   CustomerUser,
   OrderItem,
   OrderStatus,
+  ProductColorVariant,
   ProductVisibility,
   StoreCategory,
   StoreOrder,
@@ -257,9 +258,14 @@ export async function listProducts(options: {
 }): Promise<StoreProduct[]> {
   if (isPostgresEnabled()) return pgListProducts(options);
   const db = await ensureDbFile();
+  const normalized = db.products.map((p) => ({
+    ...p,
+    sizes: Array.isArray(p.sizes) ? p.sizes : [],
+    colorVariants: Array.isArray(p.colorVariants) ? p.colorVariants : [],
+  }));
   const filtered = options.includePrivate
-    ? db.products
-    : db.products.filter((p) => p.visibility === 'public');
+    ? normalized
+    : normalized.filter((p) => p.visibility === 'public');
   return sortProductsRecentFirst(filtered);
 }
 
@@ -272,6 +278,8 @@ export interface ProductInput {
   videoUrl: string | null;
   categoryId: string | null;
   visibility: ProductVisibility;
+  sizes: string[];
+  colorVariants: ProductColorVariant[];
 }
 
 export async function createProduct(input: ProductInput): Promise<StoreProduct> {
@@ -293,6 +301,8 @@ export async function createProduct(input: ProductInput): Promise<StoreProduct> 
       videoUrl: input.videoUrl,
       categoryId: validCategoryId,
       visibility: input.visibility,
+      sizes: input.sizes,
+      colorVariants: input.colorVariants,
       createdAt: now,
       updatedAt: now,
     };
@@ -317,6 +327,8 @@ export async function updateProduct(
     if (input.galleryImages !== undefined) target.galleryImages = input.galleryImages;
     if (input.videoUrl !== undefined) target.videoUrl = input.videoUrl;
     if (input.visibility !== undefined) target.visibility = input.visibility;
+    if (input.sizes !== undefined) target.sizes = input.sizes;
+    if (input.colorVariants !== undefined) target.colorVariants = input.colorVariants;
     if (input.categoryId !== undefined) {
       target.categoryId =
         input.categoryId && db.categories.some((c) => c.id === input.categoryId)
@@ -325,7 +337,11 @@ export async function updateProduct(
     }
 
     target.updatedAt = new Date().toISOString();
-    return target;
+    return {
+      ...target,
+      sizes: Array.isArray(target.sizes) ? target.sizes : [],
+      colorVariants: Array.isArray(target.colorVariants) ? target.colorVariants : [],
+    };
   });
 }
 

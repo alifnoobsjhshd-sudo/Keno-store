@@ -6,6 +6,7 @@ import type {
   DeliveryArea,
   OrderItem,
   OrderStatus,
+  ProductColorVariant,
   ProductVisibility,
   StoreCategory,
   StoreOrder,
@@ -23,6 +24,8 @@ export interface ProductInput {
   videoUrl: string | null;
   categoryId: string | null;
   visibility: ProductVisibility;
+  sizes: string[];
+  colorVariants: ProductColorVariant[];
 }
 
 export interface StoredMedia {
@@ -134,6 +137,22 @@ function mapProductRow(row: Record<string, unknown>): StoreProduct {
   const galleryImages = Array.isArray(galleryRaw)
     ? galleryRaw.filter((item): item is string => typeof item === 'string')
     : [];
+  const sizesRaw = row.sizes;
+  const sizes = Array.isArray(sizesRaw)
+    ? sizesRaw.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+    : [];
+  const variantsRaw = row.color_variants;
+  const colorVariants: ProductColorVariant[] = Array.isArray(variantsRaw)
+    ? variantsRaw
+        .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object'))
+        .map((v, idx) => ({
+          id: typeof v.id === 'string' && v.id ? v.id : `var_${idx}`,
+          name: typeof v.name === 'string' ? v.name : '',
+          hex: typeof v.hex === 'string' ? v.hex : '#1e293b',
+          imageUrl: typeof v.imageUrl === 'string' ? v.imageUrl : '',
+        }))
+        .filter((v) => v.name.trim().length > 0)
+    : [];
   const vis: ProductVisibility = row.visibility === 'private' ? 'private' : 'public';
 
   return {
@@ -147,6 +166,8 @@ function mapProductRow(row: Record<string, unknown>): StoreProduct {
     categoryId:
       typeof row.category_id === 'string' && row.category_id ? row.category_id : null,
     visibility: vis,
+    sizes,
+    colorVariants,
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString(),
   };
@@ -238,7 +259,11 @@ async function runAutoSetup(): Promise<void> {
         customer_email text not null,
         customer_name text not null,
         phone text not null,
-        delivery_area text not null check (delivery_area in ('inside_dhaka', 'outside_dhaka')),
+        division text not null default '',
+        district text not null default '',
+        upazila text not null default '',
+        postcode text not null default '',
+        delivery_area text not null default 'confirm_on_call',
         delivery_address text not null,
         notes text not null default '',
         items_json jsonb not null default '[]'::jsonb,
@@ -252,6 +277,15 @@ async function runAutoSetup(): Promise<void> {
         updated_at timestamptz not null default now()
       );
     `);
+
+    // Safe idempotent column migrations for existing Supabase deployments
+    await client.query(`alter table public.products add column if not exists sizes text[] not null default '{}'`);
+    await client.query(`alter table public.products add column if not exists color_variants jsonb not null default '[]'::jsonb`);
+    await client.query(`alter table public.orders add column if not exists division text not null default ''`);
+    await client.query(`alter table public.orders add column if not exists district text not null default ''`);
+    await client.query(`alter table public.orders add column if not exists upazila text not null default ''`);
+    await client.query(`alter table public.orders add column if not exists postcode text not null default ''`);
+    await client.query(`alter table public.orders drop constraint if exists orders_delivery_area_check`);
 
     // Execute index statements individually for transaction pooler compatibility
     await client.query(
@@ -416,12 +450,12 @@ export async function pgListProducts(options: {
   await ensurePostgresReady();
   const res = options.includePrivate
     ? await getPool().query(
-        `select id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, created_at, updated_at
+        `select id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, sizes, color_variants, created_at, updated_at
          from public.products
          order by created_at desc`
       )
     : await getPool().query(
-        `select id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, created_at, updated_at
+        `select id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, sizes, color_variants, created_at, updated_at
          from public.products
          where visibility = 'public'
          order by created_at desc`
@@ -444,9 +478,9 @@ export async function pgCreateProduct(input: ProductInput): Promise<StoreProduct
 
   const res = await getPool().query(
     `insert into public.products
-     (id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility)
-     values ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9)
-     returning id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, created_at, updated_at`,
+     (id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, sizes, color_variants)
+     values ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10::text[], $11::jsonb)
+     returning id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, sizes, color_variants, created_at, updated_at`,
     [
       id,
       input.name,
@@ -457,6 +491,8 @@ export async function pgCreateProduct(input: ProductInput): Promise<StoreProduct
       input.videoUrl,
       validCatId,
       input.visibility,
+      input.sizes,
+      JSON.stringify(input.colorVariants),
     ]
   );
   return mapProductRow(res.rows[0] as Record<string, unknown>);
@@ -468,7 +504,7 @@ export async function pgUpdateProduct(
 ): Promise<StoreProduct | null> {
   await ensurePostgresReady();
   const existingRes = await getPool().query(
-    `select id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, created_at, updated_at
+    `select id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, sizes, color_variants, created_at, updated_at
      from public.products
      where id = $1`,
     [id]
@@ -499,9 +535,11 @@ export async function pgUpdateProduct(
          video_url = $6,
          category_id = $7,
          visibility = $8,
+         sizes = $9::text[],
+         color_variants = $10::jsonb,
          updated_at = now()
-     where id = $9
-     returning id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, created_at, updated_at`,
+     where id = $11
+     returning id, name, description, price, cover_image, gallery_images, video_url, category_id, visibility, sizes, color_variants, created_at, updated_at`,
     [
       input.name ?? current.name,
       input.description ?? current.description,
@@ -511,6 +549,8 @@ export async function pgUpdateProduct(
       input.videoUrl !== undefined ? input.videoUrl : current.videoUrl,
       nextCategoryId,
       input.visibility ?? current.visibility,
+      input.sizes ?? current.sizes,
+      JSON.stringify(input.colorVariants ?? current.colorVariants),
       id,
     ]
   );
@@ -567,9 +607,13 @@ function mapUserRow(row: Record<string, unknown>): CustomerUser {
 }
 
 function mapOrderRow(row: Record<string, unknown>): StoreOrder {
-  const areaRaw = String(row.delivery_area ?? 'inside_dhaka');
+  const areaRaw = String(row.delivery_area ?? 'confirm_on_call');
   const deliveryArea: DeliveryArea =
-    areaRaw === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka';
+    areaRaw === 'outside_dhaka'
+      ? 'outside_dhaka'
+      : areaRaw === 'inside_dhaka'
+      ? 'inside_dhaka'
+      : 'confirm_on_call';
   const statusRaw = String(row.status ?? 'pending');
   const status: OrderStatus =
     statusRaw === 'confirmed' ||
@@ -587,6 +631,10 @@ function mapOrderRow(row: Record<string, unknown>): StoreOrder {
     customerEmail: String(row.customer_email),
     customerName: String(row.customer_name),
     phone: String(row.phone),
+    division: String(row.division ?? ''),
+    district: String(row.district ?? ''),
+    upazila: String(row.upazila ?? ''),
+    postcode: String(row.postcode ?? ''),
     deliveryArea,
     deliveryAddress: String(row.delivery_address),
     notes: String(row.notes ?? ''),
@@ -774,12 +822,14 @@ export async function pgCreateOrder(
   const res = await getPool().query(
     `insert into public.orders (
        id, order_number, user_id, customer_email, customer_name, phone,
+       division, district, upazila, postcode,
        delivery_area, delivery_address, notes, items_json,
        subtotal, delivery_fee, total, status, email_sent_customer, email_sent_store
      ) values (
        $1, $2, $3, $4, $5, $6,
-       $7, $8, $9, $10::jsonb,
-       $11, $12, $13, $14, $15, $16
+       $7, $8, $9, $10,
+       $11, $12, $13, $14::jsonb,
+       $15, $16, $17, $18, $19, $20
      )
      returning *`,
     [
@@ -789,6 +839,10 @@ export async function pgCreateOrder(
       order.customerEmail,
       order.customerName,
       order.phone,
+      order.division,
+      order.district,
+      order.upazila,
+      order.postcode,
       order.deliveryArea,
       order.deliveryAddress,
       order.notes,

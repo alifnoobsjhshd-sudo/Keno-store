@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Info,
   LogOut,
   Mail,
   Minus,
@@ -14,10 +15,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { KENO_LOGO_URL } from '../data/catalog';
+import { BD_DISTRICTS_BY_DIVISION, BD_DIVISIONS } from '../data/bangladesh';
 import { fetchMyOrders, placeOrder } from '../services/storeApi';
+import { formatTaka } from '../utils/currency';
 import type {
   CustomerUser,
-  DeliveryArea,
   OrderItem,
   OrderStatus,
   StoreOrder,
@@ -32,15 +34,6 @@ interface CartOrdersPageProps {
   onClearCart: () => void;
   onBackToStore: () => void;
   onSignOut: () => void;
-}
-
-const DELIVERY_FEES: Record<DeliveryArea, number> = {
-  inside_dhaka: 2,
-  outside_dhaka: 4,
-};
-
-function formatPrice(value: number): string {
-  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
 }
 
 function getStatusBadge(status: OrderStatus) {
@@ -87,12 +80,15 @@ export function CartOrdersPage({
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState<string | null>(null);
 
-  // Checkout form state
+  // Bangladesh Checkout form state
   const [customerName, setCustomerName] = useState(user.name);
   const [customerEmail, setCustomerEmail] = useState(user.email);
   const [phone, setPhone] = useState('');
-  const [deliveryArea, setDeliveryArea] = useState<DeliveryArea>('inside_dhaka');
+  const [division, setDivision] = useState<string>('Dhaka');
+  const [district, setDistrict] = useState<string>('Dhaka');
+  const [upazila, setUpazila] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [postcode, setPostcode] = useState('');
   const [notes, setNotes] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -102,6 +98,19 @@ export function CartOrdersPage({
     setCustomerName((prev) => prev || user.name);
     setCustomerEmail((prev) => prev || user.email);
   }, [user]);
+
+  const districtOptions =
+    BD_DISTRICTS_BY_DIVISION[division as keyof typeof BD_DISTRICTS_BY_DIVISION] ??
+    [];
+
+  const handleDivisionChange = (nextDivision: string) => {
+    setDivision(nextDivision);
+    const nextDistricts =
+      BD_DISTRICTS_BY_DIVISION[
+        nextDivision as keyof typeof BD_DISTRICTS_BY_DIVISION
+      ] ?? [];
+    setDistrict(nextDistricts[0] ?? '');
+  };
 
   const loadOrders = useCallback(async () => {
     setOrdersLoading(true);
@@ -120,9 +129,7 @@ export function CartOrdersPage({
     void loadOrders();
   }, [loadOrders]);
 
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFee = items.length > 0 ? DELIVERY_FEES[deliveryArea] : 0;
-  const total = subtotal + deliveryFee;
+  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,16 +143,28 @@ export function CartOrdersPage({
       setCheckoutError('Please enter your full name.');
       return;
     }
+    if (phone.replace(/\D/g, '').length < 10) {
+      setCheckoutError('Please enter a valid mobile number.');
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(customerEmail.trim())) {
       setCheckoutError('Please enter a valid email address for order verification.');
       return;
     }
-    if (phone.replace(/\D/g, '').length < 8) {
-      setCheckoutError('Please enter a valid phone number.');
+    if (!division.trim()) {
+      setCheckoutError('Please select your division.');
       return;
     }
-    if (deliveryAddress.trim().length < 6) {
-      setCheckoutError('Please enter your complete delivery address.');
+    if (!district.trim()) {
+      setCheckoutError('Please select your district.');
+      return;
+    }
+    if (upazila.trim().length < 2) {
+      setCheckoutError('Please enter your Upazila / Thana.');
+      return;
+    }
+    if (deliveryAddress.trim().length < 5) {
+      setCheckoutError('Please enter your full delivery address.');
       return;
     }
 
@@ -155,7 +174,10 @@ export function CartOrdersPage({
         customerName: customerName.trim(),
         customerEmail: customerEmail.trim(),
         phone: phone.trim(),
-        deliveryArea,
+        division: division.trim(),
+        district: district.trim(),
+        upazila: upazila.trim(),
+        postcode: postcode.trim(),
         deliveryAddress: deliveryAddress.trim(),
         notes: notes.trim(),
         items,
@@ -176,7 +198,7 @@ export function CartOrdersPage({
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-white/85 bg-white/80 backdrop-blur-2xl">
         <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-4 sm:px-8">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={onBackToStore}
@@ -185,7 +207,7 @@ export function CartOrdersPage({
               <ArrowLeft className="h-3.5 w-3.5 group-hover:-translate-x-0.5" />
               <span className="hidden sm:inline">Store</span>
             </button>
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#fdeaf2]">
                 <img
                   src={KENO_LOGO_URL}
@@ -199,9 +221,9 @@ export function CartOrdersPage({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-2">
             <div className="hidden items-center gap-2 rounded-xl border border-[#e2e8f0] bg-white/90 px-3 py-1.5 sm:flex">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2563eb] text-[11px] font-bold text-white uppercase">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2563eb] text-[11px] font-bold uppercase text-white">
                 {user.name.slice(0, 1)}
               </span>
               <span className="max-w-[140px] truncate text-xs font-semibold text-[#334155]">
@@ -272,8 +294,9 @@ export function CartOrdersPage({
                         Order Placed — {confirmedOrder.orderNumber}
                       </h2>
                       <p className="mt-1 text-sm text-[#475569]">
-                        Your order is saved with status <strong>Pending</strong>. Once our
-                        admin confirms it, you&apos;ll see the update in your Orders tab.
+                        Your order is saved with status <strong>Pending</strong>. KenoStores
+                        will confirm your delivery fee based on your location during the
+                        verification call or message.
                       </p>
                       <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-xs font-medium text-[#334155]">
                         <Mail className="h-3.5 w-3.5 text-[#2563eb]" />
@@ -354,11 +377,25 @@ export function CartOrdersPage({
                         <h3 className="truncate font-display text-sm font-bold text-[#18181b] sm:text-base">
                           {item.name}
                         </h3>
-                        <p className="mt-0.5 text-xs text-[#64748b]">
-                          Size: <span className="font-semibold text-[#334155]">{item.size}</span>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#64748b]">
+                          {item.colorName && item.colorName !== 'Standard' && (
+                            <span className="inline-flex items-center gap-1">
+                              <span
+                                className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300"
+                                style={{ backgroundColor: item.colorHex || '#2563eb' }}
+                              />
+                              <span className="font-semibold text-[#334155]">
+                                {item.colorName}
+                              </span>
+                              <span>·</span>
+                            </span>
+                          )}
+                          <span>
+                            Size: <span className="font-semibold text-[#334155]">{item.size}</span>
+                          </span>
                         </p>
                         <p className="font-display mt-1.5 text-sm font-extrabold text-[#1d4ed8] tabular-nums">
-                          {formatPrice(item.price * item.quantity)}
+                          {formatTaka(item.price * item.quantity)}
                         </p>
                       </div>
 
@@ -408,7 +445,8 @@ export function CartOrdersPage({
                     Delivery Details
                   </h2>
                   <p className="mt-1 text-xs text-[#64748b]">
-                    A verification email will be sent to your email once you place the order.
+                    Fill in your delivery information. A verification email will be sent once
+                    you place the order.
                   </p>
 
                   <div className="mt-5 space-y-3.5">
@@ -425,7 +463,24 @@ export function CartOrdersPage({
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-3.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
-                        placeholder="Recipient name"
+                        placeholder="Enter your full name"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="ord-phone"
+                        className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
+                      >
+                        Mobile Number *
+                      </label>
+                      <input
+                        id="ord-phone"
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-3.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                        placeholder="01XXXXXXXXX"
                       />
                     </div>
 
@@ -446,52 +501,95 @@ export function CartOrdersPage({
                       />
                     </div>
 
-                    <div>
-                      <label
-                        htmlFor="ord-phone"
-                        className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
-                      >
-                        Phone Number *
-                      </label>
-                      <input
-                        id="ord-phone"
-                        type="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-3.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
-                        placeholder="01XXXXXXXXX"
-                      />
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="ord-division"
+                          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
+                        >
+                          Division *
+                        </label>
+                        <select
+                          id="ord-division"
+                          value={division}
+                          onChange={(e) => handleDivisionChange(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-3 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                        >
+                          {BD_DIVISIONS.map((div) => (
+                            <option key={div} value={div}>
+                              {div}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="ord-district"
+                          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
+                        >
+                          District *
+                        </label>
+                        {districtOptions.length > 0 ? (
+                          <select
+                            id="ord-district"
+                            value={district}
+                            onChange={(e) => setDistrict(e.target.value)}
+                            className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-3 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                          >
+                            {districtOptions.map((dist) => (
+                              <option key={dist} value={dist}>
+                                {dist}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            id="ord-district"
+                            type="text"
+                            value={district}
+                            onChange={(e) => setDistrict(e.target.value)}
+                            className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-3.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                            placeholder="District name"
+                          />
+                        )}
+                      </div>
                     </div>
 
-                    <div>
-                      <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]">
-                        Delivery Area *
-                      </span>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setDeliveryArea('inside_dhaka')}
-                          className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition-all ${
-                            deliveryArea === 'inside_dhaka'
-                              ? 'border-[#2563eb] bg-[#eff6ff] text-[#1e3a8a]'
-                              : 'border-[#e2e8f0] bg-white text-[#475569] hover:border-[#bfdbfe]'
-                          }`}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="ord-upazila"
+                          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
                         >
-                          <span className="block font-bold">Inside Dhaka</span>
-                          <span className="text-[11px] opacity-80">+$2 advance fee</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeliveryArea('outside_dhaka')}
-                          className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition-all ${
-                            deliveryArea === 'outside_dhaka'
-                              ? 'border-[#2563eb] bg-[#eff6ff] text-[#1e3a8a]'
-                              : 'border-[#e2e8f0] bg-white text-[#475569] hover:border-[#bfdbfe]'
-                          }`}
+                          Upazila / Thana *
+                        </label>
+                        <input
+                          id="ord-upazila"
+                          type="text"
+                          value={upazila}
+                          onChange={(e) => setUpazila(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#bfdbfe] bg-white px-3.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                          placeholder="e.g., Mirpur, Dhanmondi, Savar"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="ord-postcode"
+                          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
                         >
-                          <span className="block font-bold">Outside Dhaka</span>
-                          <span className="text-[11px] opacity-80">+$4 advance fee</span>
-                        </button>
+                          Postcode
+                        </label>
+                        <input
+                          id="ord-postcode"
+                          type="text"
+                          value={postcode}
+                          onChange={(e) => setPostcode(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                          placeholder="Optional"
+                          maxLength={12}
+                        />
                       </div>
                     </div>
 
@@ -500,7 +598,7 @@ export function CartOrdersPage({
                         htmlFor="ord-address"
                         className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
                       >
-                        Delivery Address *
+                        Full Delivery Address *
                       </label>
                       <textarea
                         id="ord-address"
@@ -508,7 +606,7 @@ export function CartOrdersPage({
                         value={deliveryAddress}
                         onChange={(e) => setDeliveryAddress(e.target.value)}
                         className="w-full rounded-xl border border-[#bfdbfe] bg-white px-3.5 py-2.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
-                        placeholder="House, road, area, city"
+                        placeholder="House no., road, sector / village, landmark"
                       />
                     </div>
 
@@ -517,7 +615,7 @@ export function CartOrdersPage({
                         htmlFor="ord-notes"
                         className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-[#334155]"
                       >
-                        Notes (optional)
+                        Order Notes (optional)
                       </label>
                       <input
                         id="ord-notes"
@@ -525,29 +623,26 @@ export function CartOrdersPage({
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
                         className="h-10 w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
-                        placeholder="Any size or delivery instructions"
+                        placeholder="Any delivery or fitting instructions"
                       />
                     </div>
                   </div>
 
-                  {/* Summary */}
-                  <div className="mt-5 space-y-2 border-t border-[#e2e8f0] pt-4 text-sm">
-                    <div className="flex justify-between text-[#475569]">
-                      <span>Subtotal</span>
-                      <span className="font-semibold tabular-nums text-[#18181b]">
-                        {formatPrice(subtotal)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-[#475569]">
-                      <span>Advance Delivery Fee</span>
-                      <span className="font-semibold tabular-nums text-[#18181b]">
-                        {formatPrice(deliveryFee)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between border-t border-[#e2e8f0] pt-2.5 text-base font-extrabold text-[#18181b]">
+                  {/* Summary — no delivery fee added */}
+                  <div className="mt-5 space-y-3 border-t border-[#e2e8f0] pt-4">
+                    <div className="flex items-baseline justify-between text-base font-extrabold text-[#18181b]">
                       <span>Total</span>
-                      <span className="font-display text-[#1d4ed8] tabular-nums">
-                        {formatPrice(total)}
+                      <span className="font-display text-xl text-[#1d4ed8] tabular-nums">
+                        {formatTaka(total)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-start gap-2 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] px-3 py-2.5 text-xs leading-relaxed text-[#1e3a8a]">
+                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2563eb]" />
+                      <span>
+                        Delivery fee is not included here because it depends on where you
+                        live. <strong>KenoStores will confirm the delivery fee</strong>{' '}
+                        during the call or verification step.
                       </span>
                     </div>
                   </div>
@@ -563,7 +658,7 @@ export function CartOrdersPage({
                     disabled={placingOrder}
                     className="glass-btn glass-btn-blue-liquid-active mt-5 flex h-12 w-full items-center justify-center rounded-2xl text-xs font-bold uppercase tracking-[0.14em] disabled:opacity-60"
                   >
-                    {placingOrder ? 'Placing Order...' : `Place Order · ${formatPrice(total)}`}
+                    {placingOrder ? 'Placing Order...' : `Place Order · ${formatTaka(total)}`}
                   </button>
                 </form>
               </div>
@@ -618,6 +713,11 @@ export function CartOrdersPage({
                 {orders.map((order) => {
                   const badge = getStatusBadge(order.status);
                   const StatusIcon = badge.Icon;
+                  const locationParts = [
+                    order.upazila,
+                    order.district,
+                    order.division,
+                  ].filter(Boolean);
                   return (
                     <article
                       key={order.id}
@@ -637,10 +737,8 @@ export function CartOrdersPage({
                             </span>
                           </div>
                           <p className="mt-1 text-xs text-[#64748b]">
-                            Placed {new Date(order.createdAt).toLocaleString()} ·{' '}
-                            {order.deliveryArea === 'inside_dhaka'
-                              ? 'Inside Dhaka'
-                              : 'Outside Dhaka'}
+                            Placed {new Date(order.createdAt).toLocaleString()} · Delivery fee
+                            confirmed during call/verification
                           </p>
                         </div>
 
@@ -649,7 +747,7 @@ export function CartOrdersPage({
                             Total
                           </p>
                           <p className="font-display text-xl font-extrabold text-[#1d4ed8] tabular-nums">
-                            {formatPrice(order.total)}
+                            {formatTaka(order.total)}
                           </p>
                         </div>
                       </div>
@@ -670,21 +768,51 @@ export function CartOrdersPage({
                                 <p className="truncate text-sm font-semibold text-[#18181b]">
                                   {item.name}
                                 </p>
-                                <p className="text-xs text-[#64748b]">
-                                  Size {item.size} · Qty {item.quantity}
+                                <p className="flex flex-wrap items-center gap-1.5 text-xs text-[#64748b]">
+                                  {item.colorName && item.colorName !== 'Standard' && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <span
+                                        className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300"
+                                        style={{
+                                          backgroundColor: item.colorHex || '#2563eb',
+                                        }}
+                                      />
+                                      {item.colorName} ·
+                                    </span>
+                                  )}
+                                  <span>
+                                    Size {item.size} · Qty {item.quantity}
+                                  </span>
                                 </p>
                               </div>
                             </div>
                             <span className="shrink-0 text-sm font-bold text-[#334155] tabular-nums">
-                              {formatPrice(item.price * item.quantity)}
+                              {formatTaka(item.price * item.quantity)}
                             </span>
                           </div>
                         ))}
                       </div>
 
-                      <div className="mt-4 rounded-xl bg-[#f8fafc] px-3.5 py-2.5 text-xs text-[#475569]">
-                        <span className="font-semibold text-[#18181b]">Deliver to:</span>{' '}
-                        {order.customerName} ({order.phone}) — {order.deliveryAddress}
+                      <div className="mt-4 space-y-1 rounded-xl bg-[#f8fafc] px-3.5 py-2.5 text-xs text-[#475569]">
+                        <p>
+                          <span className="font-semibold text-[#18181b]">Deliver to:</span>{' '}
+                          {order.customerName} ({order.phone})
+                        </p>
+                        <p>
+                          {locationParts.length > 0 && (
+                            <>
+                              {locationParts.join(', ')}
+                              {order.postcode ? ` - ${order.postcode}` : ''} —{' '}
+                            </>
+                          )}
+                          {order.deliveryAddress}
+                        </p>
+                        {order.notes && (
+                          <p>
+                            <span className="font-semibold text-[#18181b]">Notes:</span>{' '}
+                            {order.notes}
+                          </p>
+                        )}
                       </div>
                     </article>
                   );

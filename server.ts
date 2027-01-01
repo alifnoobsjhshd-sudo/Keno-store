@@ -67,9 +67,9 @@ import {
   verifyPassword,
 } from './server/userAuth.ts';
 import type {
-  DeliveryArea,
   OrderItem,
   OrderStatus,
+  ProductColorVariant,
   ProductVisibility,
 } from './src/types/store.ts';
 
@@ -135,12 +135,50 @@ function sanitizeMediaArray(value: unknown): string[] {
 
 function sanitizePrice(value: unknown): number | null {
   const num = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(num) || num < 0 || num > 1000000) return null;
+  if (!Number.isFinite(num) || num < 0 || num > 10000000) return null;
   return Math.round(num * 100) / 100;
 }
 
 function sanitizeVisibility(value: unknown): ProductVisibility {
   return value === 'private' ? 'private' : 'public';
+}
+
+function sanitizeSizes(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, 24);
+    if (!trimmed) continue;
+    const key = trimmed.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    clean.push(trimmed);
+    if (clean.length >= 20) break;
+  }
+  return clean;
+}
+
+const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+function sanitizeColorVariants(value: unknown): ProductColorVariant[] {
+  if (!Array.isArray(value)) return [];
+  const clean: ProductColorVariant[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const rec = raw as Record<string, unknown>;
+    const name = sanitizeText(rec.name, 48);
+    if (!name) continue;
+    const rawHex = typeof rec.hex === 'string' ? rec.hex.trim() : '';
+    const hex = HEX_COLOR_REGEX.test(rawHex) ? rawHex : '#1e293b';
+    const imageUrl = sanitizeOptionalMediaUrl(rec.imageUrl) ?? '';
+    const id =
+      sanitizeText(rec.id, 64) || `var_${crypto.randomBytes(4).toString('hex')}`;
+    clean.push({ id, name, hex, imageUrl });
+    if (clean.length >= 24) break;
+  }
+  return clean;
 }
 
 interface DetectedMedia {
@@ -324,10 +362,6 @@ async function startServer() {
 
   // --- CUSTOMER AUTH API ---
   const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-  const DELIVERY_FEES: Record<DeliveryArea, number> = {
-    inside_dhaka: 2,
-    outside_dhaka: 4,
-  };
   const VALID_ORDER_STATUSES = new Set<OrderStatus>([
     'pending',
     'confirmed',
@@ -763,10 +797,12 @@ async function startServer() {
         sanitizeText(req.body?.customerEmail, 160) || user.email
       ).toLowerCase();
       const phone = sanitizeText(req.body?.phone, 32);
+      const division = sanitizeText(req.body?.division, 60);
+      const district = sanitizeText(req.body?.district, 60);
+      const upazila = sanitizeText(req.body?.upazila, 80);
+      const postcode = sanitizeText(req.body?.postcode, 20);
       const deliveryAddress = sanitizeText(req.body?.deliveryAddress, 500);
       const notes = sanitizeText(req.body?.notes, 600);
-      const deliveryArea: DeliveryArea =
-        req.body?.deliveryArea === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka';
 
       if (!customerName || customerName.length < 2) {
         res.status(400).json({ error: 'Please enter your full name.' });
@@ -777,10 +813,22 @@ async function startServer() {
         return;
       }
       if (phone.replace(/\D/g, '').length < 8) {
-        res.status(400).json({ error: 'Please enter a valid phone number.' });
+        res.status(400).json({ error: 'Please enter a valid mobile number.' });
         return;
       }
-      if (!deliveryAddress || deliveryAddress.length < 6) {
+      if (!division) {
+        res.status(400).json({ error: 'Please select your division.' });
+        return;
+      }
+      if (!district) {
+        res.status(400).json({ error: 'Please select or enter your district.' });
+        return;
+      }
+      if (!upazila) {
+        res.status(400).json({ error: 'Please enter your upazila / thana.' });
+        return;
+      }
+      if (!deliveryAddress || deliveryAddress.length < 5) {
         res.status(400).json({ error: 'Please enter your full delivery address.' });
         return;
       }
@@ -802,11 +850,16 @@ async function startServer() {
       for (const item of rawItems) {
         const dbProduct = catalogMap.get(item.productId);
         if (!dbProduct) continue;
+        const matchedVariant = dbProduct.colorVariants.find(
+          (v) => v.name.toLowerCase() === item.colorName.toLowerCase()
+        );
         verifiedItems.push({
           ...item,
           name: dbProduct.name,
           price: dbProduct.price,
-          image: dbProduct.coverImage || item.image,
+          colorName: matchedVariant?.name ?? item.colorName,
+          colorHex: matchedVariant?.hex ?? item.colorHex,
+          image: matchedVariant?.imageUrl || dbProduct.coverImage || item.image,
         });
       }
 
@@ -820,8 +873,6 @@ async function startServer() {
       const subtotal = Math.round(
         verifiedItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100
       ) / 100;
-      const deliveryFee = DELIVERY_FEES[deliveryArea];
-      const total = Math.round((subtotal + deliveryFee) * 100) / 100;
 
       const created = await createOrder({
         id: `ord_${crypto.randomBytes(8).toString('hex')}`,
@@ -830,13 +881,17 @@ async function startServer() {
         customerEmail,
         customerName,
         phone,
-        deliveryArea,
+        division,
+        district,
+        upazila,
+        postcode,
+        deliveryArea: 'confirm_on_call',
         deliveryAddress,
         notes,
         items: verifiedItems,
         subtotal,
-        deliveryFee,
-        total,
+        deliveryFee: 0,
+        total: subtotal,
         status: 'pending',
         emailSentCustomer: false,
         emailSentStore: false,
@@ -1062,6 +1117,8 @@ async function startServer() {
             ? req.body.categoryId.trim()
             : null,
         visibility: sanitizeVisibility(req.body?.visibility),
+        sizes: sanitizeSizes(req.body?.sizes),
+        colorVariants: sanitizeColorVariants(req.body?.colorVariants),
       });
       res.status(201).json({ product });
     } catch (err) {
@@ -1120,6 +1177,12 @@ async function startServer() {
       }
       if (req.body?.visibility !== undefined) {
         patch.visibility = sanitizeVisibility(req.body.visibility);
+      }
+      if (req.body?.sizes !== undefined) {
+        patch.sizes = sanitizeSizes(req.body.sizes);
+      }
+      if (req.body?.colorVariants !== undefined) {
+        patch.colorVariants = sanitizeColorVariants(req.body.colorVariants);
       }
 
       const product = await updateProduct(id, patch);

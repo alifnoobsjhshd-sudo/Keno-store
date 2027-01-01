@@ -13,7 +13,10 @@ function escapeHtml(raw: string): string {
 }
 
 function formatMoney(amount: number): string {
-  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return Number.isInteger(safe)
+    ? `৳${safe.toLocaleString('en-US')}`
+    : `৳${safe.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function getSmtpConfig() {
@@ -30,6 +33,24 @@ function getSmtpConfig() {
   return { configured, host, port, user, pass, from, notifyEmail };
 }
 
+function formatLocationHtml(order: StoreOrder): string {
+  const lines: string[] = [];
+  if (order.division) {
+    lines.push(`<p style="margin:0 0 6px;"><strong>Division:</strong> ${escapeHtml(order.division)}</p>`);
+  }
+  if (order.district) {
+    lines.push(`<p style="margin:0 0 6px;"><strong>District:</strong> ${escapeHtml(order.district)}</p>`);
+  }
+  if (order.upazila) {
+    lines.push(`<p style="margin:0 0 6px;"><strong>Upazila / Thana:</strong> ${escapeHtml(order.upazila)}</p>`);
+  }
+  if (order.postcode) {
+    lines.push(`<p style="margin:0 0 6px;"><strong>Postcode:</strong> ${escapeHtml(order.postcode)}</p>`);
+  }
+  lines.push(`<p style="margin:0;"><strong>Address:</strong> ${escapeHtml(order.deliveryAddress)}</p>`);
+  return lines.join('');
+}
+
 function buildItemsTableHtml(order: StoreOrder): string {
   const rows = order.items
     .map(
@@ -37,7 +58,11 @@ function buildItemsTableHtml(order: StoreOrder): string {
       <tr>
         <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;">
           <strong>${escapeHtml(item.name)}</strong><br/>
-          <span style="font-size:12px;color:#64748b;">Size: ${escapeHtml(item.size)} · Qty: ${Number(item.quantity)}</span>
+          <span style="font-size:12px;color:#64748b;">${
+            item.colorName && item.colorName !== 'Standard'
+              ? `Colour: ${escapeHtml(item.colorName)} · `
+              : ''
+          }Size: ${escapeHtml(item.size)} · Qty: ${Number(item.quantity)}</span>
         </td>
         <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;text-align:right;white-space:nowrap;">
           ${formatMoney(item.price * item.quantity)}
@@ -51,19 +76,14 @@ function buildItemsTableHtml(order: StoreOrder): string {
       <tbody>
         ${rows}
         <tr>
-          <td style="padding:10px 8px;font-size:13px;color:#475569;">Subtotal</td>
-          <td style="padding:10px 8px;font-size:13px;color:#0f172a;text-align:right;">${formatMoney(order.subtotal)}</td>
-        </tr>
-        <tr>
-          <td style="padding:6px 8px;font-size:13px;color:#475569;">Advance Delivery Fee (${order.deliveryArea === 'inside_dhaka' ? 'Inside Dhaka' : 'Outside Dhaka'})</td>
-          <td style="padding:6px 8px;font-size:13px;color:#0f172a;text-align:right;">${formatMoney(order.deliveryFee)}</td>
-        </tr>
-        <tr>
-          <td style="padding:12px 8px;border-top:2px solid #0f172a;font-size:15px;font-weight:700;color:#0f172a;">Total</td>
-          <td style="padding:12px 8px;border-top:2px solid #0f172a;font-size:15px;font-weight:700;color:#1d4ed8;text-align:right;">${formatMoney(order.total)}</td>
+          <td style="padding:12px 8px;border-top:2px solid #0f172a;font-size:15px;font-weight:700;color:#0f172a;">Total (excl. delivery fee)</td>
+          <td style="padding:12px 8px;border-top:2px solid #0f172a;font-size:15px;font-weight:700;color:#1d4ed8;text-align:right;">${formatMoney(order.subtotal)}</td>
         </tr>
       </tbody>
     </table>
+    <p style="margin:8px 0 0;font-size:12px;color:#64748b;line-height:1.5;">
+      Delivery fee depends on your location. KenoStores will confirm the exact delivery fee during the verification call or message.
+    </p>
   `;
 }
 
@@ -89,11 +109,6 @@ export async function sendOrderPlacedEmails(order: StoreOrder): Promise<{
     },
   });
 
-  const deliveryAreaLabel =
-    order.deliveryArea === 'inside_dhaka'
-      ? 'Inside Dhaka (1–3 days est.)'
-      : 'Outside Dhaka (3–7 days est.)';
-
   const customerHtml = `
     <div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;padding:24px;background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-radius:16px;">
       <h2 style="margin:0 0 6px;color:#0f172a;">Order Verification — ${escapeHtml(order.orderNumber)}</h2>
@@ -102,13 +117,12 @@ export async function sendOrderPlacedEmails(order: StoreOrder): Promise<{
       </p>
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:16px;font-size:13px;color:#334155;">
         <p style="margin:0 0 6px;"><strong>Status:</strong> Pending Verification</p>
-        <p style="margin:0 0 6px;"><strong>Phone:</strong> ${escapeHtml(order.phone)}</p>
-        <p style="margin:0 0 6px;"><strong>Delivery Area:</strong> ${deliveryAreaLabel}</p>
-        <p style="margin:0;"><strong>Address:</strong> ${escapeHtml(order.deliveryAddress)}</p>
+        <p style="margin:0 0 6px;"><strong>Mobile:</strong> ${escapeHtml(order.phone)}</p>
+        ${formatLocationHtml(order)}
       </div>
       ${buildItemsTableHtml(order)}
       <p style="margin:18px 0 8px;font-size:13px;color:#334155;line-height:1.5;">
-        <strong>Next step:</strong> Our team will contact you to verify your order and share official instructions for the advance delivery fee before dispatch. You can check your live order status anytime in the <strong>Orders</strong> tab inside your Cart page.
+        <strong>Next step:</strong> Our team will call or message you to verify your order and confirm the delivery fee based on your location before dispatch. You can track live status updates anytime in the <strong>Orders</strong> tab inside your Cart page.
       </p>
       <p style="margin:16px 0 0;font-size:12px;color:#64748b;">
         Questions? Call or WhatsApp <strong>01919191877</strong> or email ${escapeHtml(smtp.notifyEmail)}.
@@ -125,10 +139,9 @@ export async function sendOrderPlacedEmails(order: StoreOrder): Promise<{
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:16px;font-size:13px;color:#334155;">
         <p style="margin:0 0 6px;"><strong>Customer:</strong> ${escapeHtml(order.customerName)}</p>
         <p style="margin:0 0 6px;"><strong>Email:</strong> ${escapeHtml(order.customerEmail)}</p>
-        <p style="margin:0 0 6px;"><strong>Phone:</strong> ${escapeHtml(order.phone)}</p>
-        <p style="margin:0 0 6px;"><strong>Delivery Area:</strong> ${deliveryAreaLabel}</p>
-        <p style="margin:0 0 6px;"><strong>Address:</strong> ${escapeHtml(order.deliveryAddress)}</p>
-        ${order.notes ? `<p style="margin:0;"><strong>Notes:</strong> ${escapeHtml(order.notes)}</p>` : ''}
+        <p style="margin:0 0 6px;"><strong>Mobile:</strong> ${escapeHtml(order.phone)}</p>
+        ${formatLocationHtml(order)}
+        ${order.notes ? `<p style="margin:6px 0 0;"><strong>Order Notes:</strong> ${escapeHtml(order.notes)}</p>` : ''}
       </div>
       ${buildItemsTableHtml(order)}
     </div>
@@ -157,7 +170,7 @@ export async function sendOrderPlacedEmails(order: StoreOrder): Promise<{
       from: smtp.from,
       to: smtp.notifyEmail,
       replyTo: order.customerEmail,
-      subject: `New Order ${order.orderNumber} from ${order.customerName} (${formatMoney(order.total)})`,
+      subject: `New Order ${order.orderNumber} from ${order.customerName} (${formatMoney(order.subtotal)})`,
       html: storeHtml,
     });
     emailSentStore = true;

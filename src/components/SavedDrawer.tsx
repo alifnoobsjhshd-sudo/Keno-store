@@ -1,5 +1,6 @@
 import { Heart, ShoppingBag, Trash2, X } from 'lucide-react';
 import type { ProductItem, SizeOption } from '../data/catalog';
+import { formatTaka } from '../utils/currency';
 
 interface SavedDrawerProps {
   open: boolean;
@@ -82,7 +83,7 @@ export function SavedDrawer({
                             {item.name}
                           </p>
                           <p className="mt-0.5 text-xs font-bold text-[#e11d74] tabular-nums">
-                            ${item.price}
+                            {formatTaka(item.price)}
                           </p>
                         </div>
                         <button

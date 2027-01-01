@@ -24,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { KENO_LOGO_URL } from '../data/catalog';
+import { formatTaka } from '../utils/currency';
 import {
   ApiError,
   createAdminCategory,
@@ -46,6 +47,7 @@ import {
 import type {
   AdminAuthStatus,
   OrderStatus,
+  ProductColorVariant,
   ProductVisibility,
   StoreCategory,
   StoreOrder,
@@ -58,6 +60,8 @@ interface AdminPanelProps {
 
 type AdminTab = 'categories' | 'products' | 'orders';
 
+const PRESET_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size'];
+
 interface ProductDraft {
   id?: string;
   name: string;
@@ -68,6 +72,8 @@ interface ProductDraft {
   videoUrl: string;
   categoryId: string;
   visibility: ProductVisibility;
+  sizes: string[];
+  colorVariants: ProductColorVariant[];
 }
 
 const EMPTY_DRAFT: ProductDraft = {
@@ -79,10 +85,16 @@ const EMPTY_DRAFT: ProductDraft = {
   videoUrl: '',
   categoryId: '',
   visibility: 'public',
+  sizes: [],
+  colorVariants: [],
 };
 
 function formatPrice(value: number): string {
-  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
+  return formatTaka(value);
+}
+
+function makeVariantId(): string {
+  return `var_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 export function AdminPanel({ onBackToStore }: AdminPanelProps) {
@@ -127,6 +139,8 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [draft, setDraft] = useState<ProductDraft>(EMPTY_DRAFT);
   const [galleryUrlInput, setGalleryUrlInput] = useState('');
+  const [customSizeInput, setCustomSizeInput] = useState('');
+  const [uploadingVariantId, setUploadingVariantId] = useState<string | null>(null);
   const [productSaving, setProductSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
@@ -406,8 +420,11 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
     setDraft({
       ...EMPTY_DRAFT,
       categoryId: categories[0]?.id ?? '',
+      sizes: [],
+      colorVariants: [],
     });
     setGalleryUrlInput('');
+    setCustomSizeInput('');
     setConfirmDeleteProd(false);
     setModalError(null);
     setProductModalOpen(true);
@@ -424,8 +441,13 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       videoUrl: prod.videoUrl ?? '',
       categoryId: prod.categoryId ?? '',
       visibility: prod.visibility,
+      sizes: Array.isArray(prod.sizes) ? [...prod.sizes] : [],
+      colorVariants: Array.isArray(prod.colorVariants)
+        ? prod.colorVariants.map((v) => ({ ...v }))
+        : [],
     });
     setGalleryUrlInput('');
+    setCustomSizeInput('');
     setConfirmDeleteProd(false);
     setModalError(null);
     setProductModalOpen(true);
@@ -513,6 +535,90 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
     setGalleryUrlInput('');
   };
 
+  const handleToggleSize = (sizeLabel: string) => {
+    setDraft((prev) => {
+      const exists = prev.sizes.includes(sizeLabel);
+      return {
+        ...prev,
+        sizes: exists
+          ? prev.sizes.filter((s) => s !== sizeLabel)
+          : [...prev.sizes, sizeLabel].slice(0, 20),
+      };
+    });
+  };
+
+  const handleAddCustomSize = () => {
+    const cleaned = customSizeInput.trim();
+    if (!cleaned) return;
+    setDraft((prev) => {
+      if (prev.sizes.some((s) => s.toLowerCase() === cleaned.toLowerCase())) {
+        return prev;
+      }
+      return { ...prev, sizes: [...prev.sizes, cleaned.slice(0, 24)].slice(0, 20) };
+    });
+    setCustomSizeInput('');
+  };
+
+  const handleAddColorVariant = () => {
+    setDraft((prev) => ({
+      ...prev,
+      colorVariants: [
+        ...prev.colorVariants,
+        {
+          id: makeVariantId(),
+          name: '',
+          hex: '#2563eb',
+          imageUrl: '',
+        },
+      ].slice(0, 20),
+    }));
+  };
+
+  const handleUpdateColorVariant = (
+    variantId: string,
+    patch: Partial<ProductColorVariant>
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      colorVariants: prev.colorVariants.map((v) =>
+        v.id === variantId ? { ...v, ...patch } : v
+      ),
+    }));
+  };
+
+  const handleRemoveColorVariant = (variantId: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      colorVariants: prev.colorVariants.filter((v) => v.id !== variantId),
+    }));
+  };
+
+  const handleUploadVariantImage = async (
+    variantId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !token) return;
+    setUploadingVariantId(variantId);
+    setModalError(null);
+    try {
+      const uploaded = await uploadAdminMedia(token, file);
+      if (uploaded.kind !== 'image') {
+        setModalError('Colour variant picture must be JPG, PNG, WebP, or GIF.');
+        return;
+      }
+      handleUpdateColorVariant(variantId, { imageUrl: uploaded.url });
+    } catch (err) {
+      if (handleAuthExpired(err)) return;
+      setModalError(
+        err instanceof Error ? err.message : 'Colour variant image upload failed.'
+      );
+    } finally {
+      setUploadingVariantId(null);
+    }
+  };
+
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
@@ -527,14 +633,23 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
       return;
     }
     if (draft.price.trim() === '') {
-      setModalError('Please enter a product price.');
+      setModalError('Please enter a product price in Taka (৳).');
       return;
     }
     const priceNum = Number(draft.price);
-    if (!Number.isFinite(priceNum) || priceNum < 0 || priceNum > 1000000) {
+    if (!Number.isFinite(priceNum) || priceNum < 0 || priceNum > 10000000) {
       setModalError('Please enter a valid price (0 or higher).');
       return;
     }
+
+    const cleanedVariants = draft.colorVariants
+      .map((v) => ({
+        id: v.id || makeVariantId(),
+        name: v.name.trim(),
+        hex: /^#[0-9a-fA-F]{6}$/.test(v.hex.trim()) ? v.hex.trim() : '#2563eb',
+        imageUrl: v.imageUrl.trim(),
+      }))
+      .filter((v) => v.name.length > 0);
 
     setProductSaving(true);
     try {
@@ -547,6 +662,8 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
         videoUrl: draft.videoUrl.trim() || null,
         categoryId: draft.categoryId || null,
         visibility: draft.visibility,
+        sizes: draft.sizes,
+        colorVariants: cleanedVariants,
       };
 
       if (draft.id) {
@@ -1128,6 +1245,12 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                           {prod.galleryImages.length > 0 && (
                             <> · {prod.galleryImages.length + 1} photos</>
                           )}
+                          {Array.isArray(prod.colorVariants) && prod.colorVariants.length > 0 && (
+                            <> · {prod.colorVariants.length} {prod.colorVariants.length === 1 ? 'colour' : 'colours'}</>
+                          )}
+                          {Array.isArray(prod.sizes) && prod.sizes.length > 0 && (
+                            <> · {prod.sizes.length} {prod.sizes.length === 1 ? 'size' : 'sizes'}</>
+                          )}
                         </p>
 
                         <p className="font-display mt-1 text-sm font-extrabold text-[#1d4ed8] tabular-nums">
@@ -1260,10 +1383,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                               </span>
                             </div>
                             <p className="mt-1 text-xs text-[#64748b]">
-                              {new Date(order.createdAt).toLocaleString()} ·{' '}
-                              {order.deliveryArea === 'inside_dhaka'
-                                ? 'Inside Dhaka'
-                                : 'Outside Dhaka'}
+                              {new Date(order.createdAt).toLocaleString()} · Delivery fee confirmed on call
                             </p>
                           </div>
 
@@ -1285,13 +1405,22 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                             {order.customerName}
                           </p>
                           <p>
+                            <span className="font-bold text-[#18181b]">Mobile:</span>{' '}
+                            {order.phone}
+                          </p>
+                          <p>
                             <span className="font-bold text-[#18181b]">Email:</span>{' '}
                             {order.customerEmail}
                           </p>
-                          <p>
-                            <span className="font-bold text-[#18181b]">Phone:</span>{' '}
-                            {order.phone}
-                          </p>
+                          {(order.division || order.district) && (
+                            <p>
+                              <span className="font-bold text-[#18181b]">Location:</span>{' '}
+                              {[order.upazila, order.district, order.division]
+                                .filter(Boolean)
+                                .join(', ')}
+                              {order.postcode ? ` - ${order.postcode}` : ''}
+                            </p>
+                          )}
                           <p className="sm:col-span-2">
                             <span className="font-bold text-[#18181b]">Address:</span>{' '}
                             {order.deliveryAddress}
@@ -1321,8 +1450,18 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                                   <p className="truncate font-semibold text-[#18181b]">
                                     {item.name}
                                   </p>
-                                  <p className="text-[#64748b]">
-                                    Size {item.size} · Qty {item.quantity}
+                                  <p className="flex flex-wrap items-center gap-1.5 text-[#64748b]">
+                                    {item.colorName && item.colorName !== 'Standard' && (
+                                      <span className="inline-flex items-center gap-1">
+                                        <span
+                                          className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300"
+                                          style={{ backgroundColor: item.colorHex || '#2563eb' }}
+                                        />
+                                        {item.colorName}
+                                      </span>
+                                    )}
+                                    <span>Size {item.size}</span>
+                                    <span>· Qty {item.quantity}</span>
                                   </p>
                                 </div>
                               </div>
@@ -1711,18 +1850,23 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                     htmlFor="prod-price"
                     className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.14em] text-[#334155]"
                   >
-                    Price (USD) *
+                    Price (BDT ৳) *
                   </label>
-                  <input
-                    id="prod-price"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={draft.price}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, price: e.target.value }))}
-                    placeholder="64.00"
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-[#18181b] tabular-nums focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
-                  />
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[#1d4ed8]">
+                      ৳
+                    </span>
+                    <input
+                      id="prod-price"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={draft.price}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, price: e.target.value }))}
+                      placeholder="1250"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-8 pr-3.5 text-sm text-[#18181b] tabular-nums focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/20"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1809,6 +1953,206 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                 </div>
               </div>
 
+              {/* Sizes */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#334155]">
+                    Available Sizes
+                  </span>
+                  <span className="text-[11px] text-[#64748b]">
+                    {draft.sizes.length === 0
+                      ? 'Defaults to S, M, L, XL if none picked'
+                      : `${draft.sizes.length} selected`}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {PRESET_SIZES.map((sz) => {
+                    const active = draft.sizes.includes(sz);
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => handleToggleSize(sz)}
+                        className={`h-9 rounded-xl border px-3 text-xs font-bold transition-all ${
+                          active
+                            ? 'border-[#2563eb] bg-[#2563eb] text-white shadow-sm'
+                            : 'border-slate-200 bg-white text-[#334155] hover:border-[#93c5fd]'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-3 flex gap-2">
+                  <input
+                    type="text"
+                    value={customSizeInput}
+                    onChange={(e) => setCustomSizeInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomSize();
+                      }
+                    }}
+                    placeholder="Add custom size (e.g., 32, 40, 2XL-Tall)"
+                    maxLength={24}
+                    className="h-9 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs text-[#18181b] focus:border-[#2563eb] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomSize}
+                    className="glass-btn glass-btn-day h-9 rounded-xl px-3.5 text-xs font-bold"
+                  >
+                    Add
+                  </button>
+                </div>
+
+                {draft.sizes.filter((s) => !PRESET_SIZES.includes(s)).length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {draft.sizes
+                      .filter((s) => !PRESET_SIZES.includes(s))
+                      .map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => handleToggleSize(sz)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#eff6ff] px-2.5 py-1 text-xs font-bold text-[#1d4ed8] hover:bg-rose-50 hover:text-rose-700"
+                          title="Click to remove size"
+                        >
+                          <span>{sz}</span>
+                          <X className="h-3 w-3" />
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Colour Variants (Name + Swatch + Variant Picture) */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="block text-[11px] font-bold uppercase tracking-[0.14em] text-[#334155]">
+                      Colour Variants &amp; Pictures
+                    </span>
+                    <span className="text-[11px] text-[#64748b]">
+                      When shoppers pick a colour, the storefront switches to that colour&apos;s photo.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddColorVariant}
+                    className="glass-btn glass-btn-blue-liquid inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[11px] font-bold uppercase tracking-[0.1em]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add Colour</span>
+                  </button>
+                </div>
+
+                {draft.colorVariants.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-4 text-center text-xs text-[#64748b]">
+                    No colour variants added yet. Click &ldquo;Add Colour&rdquo; to attach colour swatches and photos.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {draft.colorVariants.map((variant, idx) => {
+                      const isUploading = uploadingVariantId === variant.id;
+                      const inputId = `variant-upload-${variant.id}`;
+                      return (
+                        <div
+                          key={variant.id}
+                          className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-start"
+                        >
+                          {/* Preview Thumbnail */}
+                          <div className="relative h-20 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                            {variant.imageUrl ? (
+                              <img
+                                src={variant.imageUrl}
+                                alt={variant.name || `Variant ${idx + 1}`}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div
+                                className="flex h-full w-full items-center justify-center text-white/90"
+                                style={{ backgroundColor: variant.hex || '#2563eb' }}
+                              >
+                                <ImagePlus className="h-4 w-4 drop-shadow" />
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Fields */}
+                          <div className="flex-1 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="color"
+                                value={/^#[0-9a-fA-F]{6}$/.test(variant.hex) ? variant.hex : '#2563eb'}
+                                onChange={(e) =>
+                                  handleUpdateColorVariant(variant.id, { hex: e.target.value })
+                                }
+                                className="h-9 w-10 shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5"
+                                title="Pick colour swatch"
+                                aria-label="Colour swatch"
+                              />
+                              <input
+                                type="text"
+                                value={variant.name}
+                                onChange={(e) =>
+                                  handleUpdateColorVariant(variant.id, { name: e.target.value })
+                                }
+                                placeholder="Colour name (e.g., Navy Blue)"
+                                maxLength={60}
+                                className="h-9 min-w-[140px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-[#18181b] focus:border-[#2563eb] focus:bg-white focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveColorVariant(variant.id)}
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
+                                aria-label={`Remove ${variant.name || 'colour variant'}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                id={inputId}
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,image/gif"
+                                onChange={(e) => handleUploadVariantImage(variant.id, e)}
+                                className="hidden"
+                              />
+                              <label
+                                htmlFor={inputId}
+                                className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] px-3 text-[11px] font-bold text-[#1d4ed8] hover:bg-[#dbeafe] ${
+                                  isUploading ? 'pointer-events-none opacity-60' : ''
+                                }`}
+                              >
+                                <Upload className="h-3.5 w-3.5" />
+                                <span>{isUploading ? 'Uploading...' : 'Upload Photo'}</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={variant.imageUrl}
+                                onChange={(e) =>
+                                  handleUpdateColorVariant(variant.id, {
+                                    imageUrl: e.target.value,
+                                  })
+                                }
+                                placeholder="Or paste variant image URL"
+                                className="h-9 min-w-[160px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-[#18181b] focus:border-[#2563eb] focus:bg-white focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               </div>
 
               {/* Pinned footer so Save button and validation errors are always visible */}
@@ -1857,7 +2201,13 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
                     </button>
                     <button
                       type="submit"
-                      disabled={productSaving || uploadingCover || uploadingGallery || uploadingVideo}
+                      disabled={
+                        productSaving ||
+                        uploadingCover ||
+                        uploadingGallery ||
+                        uploadingVideo ||
+                        uploadingVariantId !== null
+                      }
                       className="glass-btn glass-btn-blue-liquid-active h-11 rounded-xl px-6 text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-50"
                     >
                       {productSaving

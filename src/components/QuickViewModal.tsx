@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Heart, ShoppingBag, X } from 'lucide-react';
 import type { ProductItem, SizeOption } from '../data/catalog';
+import { formatTaka } from '../utils/currency';
 
 interface QuickViewModalProps {
   product: ProductItem | null;
@@ -73,11 +74,11 @@ export function QuickViewModal({
             </h2>
             <div className="mt-2 flex items-baseline gap-2 tabular-nums">
               <span className="font-display text-2xl font-extrabold text-[#e11d74]">
-                ${product.price}
+                {formatTaka(product.price)}
               </span>
               {product.compareAtPrice && (
                 <span className="text-sm text-[#a1a1aa] line-through">
-                  ${product.compareAtPrice}
+                  {formatTaka(product.compareAtPrice)}
                 </span>
               )}
             </div>

@@ -1,57 +1,114 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Film, ShoppingBag, X } from 'lucide-react';
-import type { SizeOption } from '../data/catalog';
-import type { StoreProduct } from '../types/store';
+import { formatTaka } from '../utils/currency';
+import type { ProductColorVariant, StoreProduct } from '../types/store';
 
 interface ProductDetailModalProps {
   product: StoreProduct | null;
   categoryName: string;
+  initialVariantId?: string | null;
   onClose: () => void;
   onAddToBag: (
     product: StoreProduct,
-    size: SizeOption,
-    sourceEl: HTMLElement | null
+    size: string,
+    sourceEl: HTMLElement | null,
+    variant: ProductColorVariant | null
   ) => void;
-  onBuyNow: (product: StoreProduct, size: SizeOption) => void;
+  onBuyNow: (
+    product: StoreProduct,
+    size: string,
+    variant: ProductColorVariant | null
+  ) => void;
 }
 
-const SIZES: SizeOption[] = ['XS', 'S', 'M', 'L', 'XL'];
-
-function formatPrice(value: number): string {
-  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
-}
+const DEFAULT_SIZES = ['S', 'M', 'L', 'XL'];
 
 export function ProductDetailModal({
   product,
   categoryName,
+  initialVariantId = null,
   onClose,
   onAddToBag,
   onBuyNow,
 }: ProductDetailModalProps) {
-  const [selectedSize, setSelectedSize] = useState<SizeOption>('M');
+  const availableSizes = useMemo(() => {
+    if (product && Array.isArray(product.sizes) && product.sizes.length > 0) {
+      return product.sizes;
+    }
+    return DEFAULT_SIZES;
+  }, [product]);
+
+  const colorVariants = useMemo(() => {
+    if (product && Array.isArray(product.colorVariants)) {
+      return product.colorVariants;
+    }
+    return [];
+  }, [product]);
+
+  const [selectedSize, setSelectedSize] = useState<string>('M');
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!product) return;
+    const defaultSize =
+      Array.isArray(product.sizes) && product.sizes.length > 0
+        ? product.sizes.includes('M')
+          ? 'M'
+          : product.sizes[0]
+        : 'M';
+    setSelectedSize(defaultSize);
+
+    const variants = Array.isArray(product.colorVariants)
+      ? product.colorVariants
+      : [];
+    const matched =
+      initialVariantId && variants.some((v) => v.id === initialVariantId)
+        ? initialVariantId
+        : variants[0]?.id ?? null;
+    setSelectedVariantId(matched);
     setActiveMediaIdx(0);
-    setSelectedSize('M');
-  }, [product?.id]);
+  }, [product, initialVariantId]);
+
+  const selectedVariant = useMemo(() => {
+    if (!selectedVariantId) return null;
+    return colorVariants.find((v) => v.id === selectedVariantId) ?? null;
+  }, [colorVariants, selectedVariantId]);
 
   const mediaItems = useMemo(() => {
     if (!product) return [];
-    const list: { kind: 'image' | 'video'; url: string }[] = [
-      { kind: 'image', url: product.coverImage },
-    ];
-    for (const img of product.galleryImages) {
-      if (img && img !== product.coverImage) {
-        list.push({ kind: 'image', url: img });
+    const list: { kind: 'image' | 'video'; url: string; label?: string }[] = [];
+    const pushImage = (url: string, label?: string) => {
+      if (!url) return;
+      if (!list.some((item) => item.kind === 'image' && item.url === url)) {
+        list.push({ kind: 'image', url, label });
       }
+    };
+
+    pushImage(product.coverImage, 'Cover');
+    for (const v of colorVariants) {
+      if (v.imageUrl) pushImage(v.imageUrl, v.name);
+    }
+    for (const img of product.galleryImages) {
+      pushImage(img);
     }
     if (product.videoUrl) {
-      list.push({ kind: 'video', url: product.videoUrl });
+      list.push({ kind: 'video', url: product.videoUrl, label: 'Video' });
     }
     return list;
-  }, [product]);
+  }, [product, colorVariants]);
+
+  // Whenever the shopper selects a colour variant with an image, jump main viewer to it
+  useEffect(() => {
+    if (!selectedVariant?.imageUrl) return;
+    const idx = mediaItems.findIndex(
+      (item) => item.kind === 'image' && item.url === selectedVariant.imageUrl
+    );
+    if (idx !== -1) {
+      setActiveMediaIdx(idx);
+    }
+  }, [selectedVariant, mediaItems]);
 
   if (!product) return null;
 
@@ -81,7 +138,7 @@ export function ProductDetailModal({
           <X className="h-4 w-4" />
         </button>
 
-        {/* Left: Cover + Gallery + Video Viewer */}
+        {/* Left: Cover + Variant + Gallery + Video Viewer */}
         <div className="flex flex-col gap-3 bg-[#fff5fa] p-5 md:col-span-7 md:p-6">
           <div
             ref={mediaContainerRef}
@@ -98,8 +155,12 @@ export function ProductDetailModal({
             ) : (
               <img
                 src={activeMedia?.url}
-                alt={product.name}
-                className="h-full w-full object-cover"
+                alt={
+                  selectedVariant
+                    ? `${product.name} - ${selectedVariant.name}`
+                    : product.name
+                }
+                className="h-full w-full object-cover transition-opacity duration-200"
               />
             )}
           </div>
@@ -118,7 +179,11 @@ export function ProductDetailModal({
                         ? 'border-[#2563eb] shadow-md'
                         : 'border-transparent opacity-70 hover:opacity-100'
                     }`}
-                    aria-label={item.kind === 'video' ? 'Play product video' : `View photo ${idx + 1}`}
+                    aria-label={
+                      item.kind === 'video'
+                        ? 'Play product video'
+                        : item.label || `View photo ${idx + 1}`
+                    }
                   >
                     {item.kind === 'video' ? (
                       <div className="flex h-full w-full items-center justify-center bg-[#1e3a8a] text-white">
@@ -148,7 +213,7 @@ export function ProductDetailModal({
               {product.name}
             </h2>
             <p className="font-display mt-3 text-2xl font-extrabold text-[#1d4ed8] tabular-nums">
-              {formatPrice(product.price)}
+              {formatTaka(product.price)}
             </p>
 
             {product.description && (
@@ -157,12 +222,49 @@ export function ProductDetailModal({
               </p>
             )}
 
+            {/* Colour Variants */}
+            {colorVariants.length > 0 && (
+              <div className="mt-6">
+                <span className="mb-2 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#334155]">
+                  Colour ·{' '}
+                  <span className="text-[#1d4ed8]">
+                    {selectedVariant?.name || 'Select'}
+                  </span>
+                </span>
+                <div className="flex flex-wrap gap-2.5">
+                  {colorVariants.map((variant) => {
+                    const active = variant.id === selectedVariant?.id;
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        onClick={() => setSelectedVariantId(variant.id)}
+                        aria-label={`Select colour ${variant.name}`}
+                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
+                          active
+                            ? 'border-[#2563eb] bg-[#eff6ff] text-[#1e3a8a] ring-2 ring-[#2563eb]/20'
+                            : 'border-slate-200 bg-white text-[#334155] hover:border-[#93c5fd]'
+                        }`}
+                      >
+                        <span
+                          className="h-4 w-4 rounded-full border border-black/15"
+                          style={{ backgroundColor: variant.hex || '#2563eb' }}
+                        />
+                        <span>{variant.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Size */}
             <div className="mt-6">
               <span className="mb-2 block text-[11px] font-bold uppercase tracking-[0.16em] text-[#334155]">
                 Size
               </span>
               <div className="flex flex-wrap gap-2">
-                {SIZES.map((sz) => {
+                {availableSizes.map((sz) => {
                   const active = sz === selectedSize;
                   return (
                     <button
@@ -184,7 +286,14 @@ export function ProductDetailModal({
           <div className="flex flex-col gap-2.5 pt-2">
             <button
               type="button"
-              onClick={() => onAddToBag(product, selectedSize, mediaContainerRef.current)}
+              onClick={() =>
+                onAddToBag(
+                  product,
+                  selectedSize,
+                  mediaContainerRef.current,
+                  selectedVariant
+                )
+              }
               className="glass-btn glass-btn-blue-liquid-active flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-xs font-bold uppercase tracking-[0.14em]"
             >
               <ShoppingBag className="h-4 w-4" />
@@ -192,7 +301,7 @@ export function ProductDetailModal({
             </button>
             <button
               type="button"
-              onClick={() => onBuyNow(product, selectedSize)}
+              onClick={() => onBuyNow(product, selectedSize, selectedVariant)}
               className="glass-btn glass-btn-rose flex h-11 w-full items-center justify-center rounded-2xl text-xs font-bold uppercase tracking-[0.14em]"
             >
               Buy Now

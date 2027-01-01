@@ -2,9 +2,9 @@ import type {
   AdminAuthStatus,
   CustomerAuthStatus,
   CustomerUser,
-  DeliveryArea,
   OrderItem,
   OrderStatus,
+  ProductColorVariant,
   ProductVisibility,
   StoreCategory,
   StoreOrder,
@@ -164,6 +164,8 @@ export interface SaveProductPayload {
   videoUrl: string | null;
   categoryId: string | null;
   visibility: ProductVisibility;
+  sizes: string[];
+  colorVariants: ProductColorVariant[];
 }
 
 export async function createAdminProduct(
@@ -301,7 +303,10 @@ export interface PlaceOrderPayload {
   customerName: string;
   customerEmail: string;
   phone: string;
-  deliveryArea: DeliveryArea;
+  division: string;
+  district: string;
+  upazila: string;
+  postcode?: string;
   deliveryAddress: string;
   notes?: string;
   items: OrderItem[];

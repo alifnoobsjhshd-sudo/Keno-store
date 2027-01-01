@@ -1,6 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Film, Plus } from 'lucide-react';
-import type { StoreCategory, StoreProduct } from '../types/store';
+import { formatTaka } from '../utils/currency';
+import type {
+  ProductColorVariant,
+  StoreCategory,
+  StoreProduct,
+} from '../types/store';
 
 interface StoreProductsSectionProps {
   categories: StoreCategory[];
@@ -8,13 +13,16 @@ interface StoreProductsSectionProps {
   loading: boolean;
   error: string | null;
   searchQuery: string;
-  onSelectProduct: (product: StoreProduct) => void;
-  onQuickAdd: (product: StoreProduct, sourceEl: HTMLElement | null) => void;
+  onSelectProduct: (
+    product: StoreProduct,
+    selectedVariant: ProductColorVariant | null
+  ) => void;
+  onQuickAdd: (
+    product: StoreProduct,
+    sourceEl: HTMLElement | null,
+    selectedVariant: ProductColorVariant | null
+  ) => void;
   onOpenAdmin: () => void;
-}
-
-function formatPrice(value: number): string {
-  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
 }
 
 export function StoreProductsSection({
@@ -28,6 +36,9 @@ export function StoreProductsSection({
   onOpenAdmin,
 }: StoreProductsSectionProps) {
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const [selectedVariantByProd, setSelectedVariantByProd] = useState<
+    Record<string, string>
+  >({});
 
   const filteredProducts = useMemo(() => {
     if (!normalizedQuery) return products;
@@ -64,6 +75,16 @@ export function StoreProductsSection({
 
     return groups;
   }, [categories, filteredProducts, normalizedQuery]);
+
+  const getActiveVariant = (product: StoreProduct): ProductColorVariant | null => {
+    const variants = Array.isArray(product.colorVariants)
+      ? product.colorVariants
+      : [];
+    if (variants.length === 0) return null;
+    const chosenId = selectedVariantByProd[product.id];
+    if (!chosenId) return null;
+    return variants.find((v) => v.id === chosenId) ?? null;
+  };
 
   return (
     <section
@@ -150,7 +171,7 @@ export function StoreProductsSection({
                   <h3 className="font-display text-lg font-bold tracking-[-0.02em] text-white sm:text-2xl">
                     {group.name}
                   </h3>
-                  <span className="text-[11px] font-medium tracking-[0.06em] text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                  <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tracking-[0.06em] text-slate-400 tabular-nums">
                     {group.items.length} {group.items.length === 1 ? 'item' : 'items'}
                   </span>
                 </div>
@@ -162,65 +183,121 @@ export function StoreProductsSection({
                 ) : (
                   /* Non-scrolling full grid: 3 per line on mobile, 8 per line on desktop */
                   <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-2.5 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 xl:gap-3">
-                    {group.items.map((product) => (
-                      <article
-                        key={product.id}
-                        className="group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141722] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#60a5fa]/45 hover:bg-[#191d2b]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectProduct(product)}
-                          className="relative aspect-[4/5] w-full overflow-hidden bg-[#1e2230] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-                          aria-label={`View ${product.name}`}
-                        >
-                          <img
-                            src={product.coverImage}
-                            alt={product.name}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105"
-                          />
-                          {product.videoUrl && (
-                            <span
-                              className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-black/70 text-white backdrop-blur-sm"
-                              title="Includes video"
-                            >
-                              <Film className="h-3 w-3" />
-                            </span>
-                          )}
-                        </button>
+                    {group.items.map((product) => {
+                      const variants = Array.isArray(product.colorVariants)
+                        ? product.colorVariants
+                        : [];
+                      const activeVariant = getActiveVariant(product);
+                      const displayedImage =
+                        activeVariant?.imageUrl || product.coverImage;
 
-                        <div className="flex flex-1 flex-col justify-between gap-1.5 p-2 sm:p-2.5">
+                      return (
+                        <article
+                          key={product.id}
+                          className="group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141722] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#60a5fa]/45 hover:bg-[#191d2b]"
+                        >
                           <button
                             type="button"
-                            onClick={() => onSelectProduct(product)}
-                            className="text-left focus:outline-none"
+                            onClick={() => onSelectProduct(product, activeVariant)}
+                            className="relative aspect-[4/5] w-full overflow-hidden bg-[#1e2230] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+                            aria-label={`View ${product.name}`}
                           >
-                            <h4 className="truncate font-display text-[11px] font-semibold leading-tight text-white transition-colors group-hover:text-[#93c5fd] sm:text-xs">
-                              {product.name}
-                            </h4>
+                            <img
+                              src={displayedImage}
+                              alt={
+                                activeVariant
+                                  ? `${product.name} - ${activeVariant.name}`
+                                  : product.name
+                              }
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105"
+                            />
+                            {product.videoUrl && (
+                              <span
+                                className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-black/70 text-white backdrop-blur-sm"
+                                title="Includes video"
+                              >
+                                <Film className="h-3 w-3" />
+                              </span>
+                            )}
                           </button>
 
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-display text-[11px] font-bold text-slate-100 tabular-nums sm:text-xs">
-                              {formatPrice(product.price)}
-                            </span>
+                          <div className="flex flex-1 flex-col justify-between gap-1.5 p-2 sm:p-2.5">
+                            <div className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => onSelectProduct(product, activeVariant)}
+                                className="block w-full text-left focus:outline-none"
+                              >
+                                <h4 className="truncate font-display text-[11px] font-semibold leading-tight text-white transition-colors group-hover:text-[#93c5fd] sm:text-xs">
+                                  {product.name}
+                                </h4>
+                              </button>
 
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                const card = e.currentTarget.closest('article');
-                                const imgEl = card?.querySelector('img') ?? e.currentTarget;
-                                onQuickAdd(product, imgEl);
-                              }}
-                              aria-label={`Add ${product.name} to bag`}
-                              className="glass-btn glass-btn-blue-liquid flex h-6 w-6 shrink-0 items-center justify-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8] sm:h-7 sm:w-7 sm:rounded-lg"
-                            >
-                              <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-                            </button>
+                              {variants.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                  {variants.slice(0, 6).map((variant) => {
+                                    const isSelected = activeVariant?.id === variant.id;
+                                    return (
+                                      <button
+                                        key={variant.id}
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedVariantByProd((prev) => ({
+                                            ...prev,
+                                            [product.id]: variant.id,
+                                          }));
+                                        }}
+                                        title={variant.name}
+                                        aria-label={`Select ${variant.name} colour for ${product.name}`}
+                                        className={`h-3.5 w-3.5 rounded-full border transition-transform ${
+                                          isSelected
+                                            ? 'scale-115 border-white ring-1 ring-[#60a5fa]'
+                                            : 'border-white/30 hover:scale-110'
+                                        }`}
+                                        style={{
+                                          backgroundColor: variant.hex || '#2563eb',
+                                        }}
+                                      />
+                                    );
+                                  })}
+                                  {variants.length > 6 && (
+                                    <span className="text-[9px] text-slate-400">
+                                      +{variants.length - 6}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-display text-[11px] font-bold text-slate-100 tabular-nums sm:text-xs">
+                                {formatTaka(product.price)}
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  const card = e.currentTarget.closest('article');
+                                  const imgEl =
+                                    card?.querySelector('img') ?? e.currentTarget;
+                                  onQuickAdd(
+                                    product,
+                                    imgEl,
+                                    activeVariant ?? variants[0] ?? null
+                                  );
+                                }}
+                                aria-label={`Add ${product.name} to bag`}
+                                className="glass-btn glass-btn-blue-liquid flex h-6 w-6 shrink-0 items-center justify-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8] sm:h-7 sm:w-7 sm:rounded-lg"
+                              >
+                                <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      </article>
-                    ))}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </div>

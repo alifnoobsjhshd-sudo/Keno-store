@@ -26,6 +26,8 @@ create table if not exists public.products (
   video_url text,
   category_id text references public.categories(id) on delete set null,
   visibility text not null default 'public' check (visibility in ('public', 'private')),
+  sizes text[] not null default '{}',
+  color_variants jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -70,7 +72,11 @@ create table if not exists public.orders (
   customer_email text not null,
   customer_name text not null,
   phone text not null,
-  delivery_area text not null check (delivery_area in ('inside_dhaka', 'outside_dhaka')),
+  division text not null default '',
+  district text not null default '',
+  upazila text not null default '',
+  postcode text not null default '',
+  delivery_area text not null default 'confirm_on_call',
   delivery_address text not null,
   notes text not null default '',
   items_json jsonb not null default '[]'::jsonb,

@@ -1,5 +1,12 @@
 export type ProductVisibility = 'public' | 'private';
 
+export interface ProductColorVariant {
+  id: string;
+  name: string;
+  hex: string;
+  imageUrl: string;
+}
+
 export interface StoreCategory {
   id: string;
   name: string;
@@ -18,6 +25,8 @@ export interface StoreProduct {
   videoUrl: string | null;
   categoryId: string | null;
   visibility: ProductVisibility;
+  sizes: string[];
+  colorVariants: ProductColorVariant[];
   createdAt: string;
   updatedAt: string;
 }
@@ -53,7 +62,7 @@ export interface CustomerAuthStatus {
   };
 }
 
-export type DeliveryArea = 'inside_dhaka' | 'outside_dhaka';
+export type DeliveryArea = 'inside_dhaka' | 'outside_dhaka' | 'confirm_on_call';
 export type OrderStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 
 export interface OrderItem {
@@ -75,6 +84,10 @@ export interface StoreOrder {
   customerEmail: string;
   customerName: string;
   phone: string;
+  division: string;
+  district: string;
+  upazila: string;
+  postcode: string;
   deliveryArea: DeliveryArea;
   deliveryAddress: string;
   notes: string;
