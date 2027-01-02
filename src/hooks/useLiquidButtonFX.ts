@@ -13,11 +13,18 @@ export function useLiquidButtonFX() {
     if (reduceMotion) return;
 
     let activeBtn: HTMLButtonElement | null = null;
+    let cachedRect: DOMRect | null = null;
+    let moveRaf: number | null = null;
+    let pendingEvent: { target: EventTarget | null; clientX: number; clientY: number } | null = null;
 
     const resetButton = (btn: HTMLButtonElement) => {
       btn.style.setProperty('--mag-x', '0px');
       btn.style.setProperty('--mag-y', '0px');
       btn.removeAttribute('data-liquid-hover');
+    };
+
+    const invalidateRect = () => {
+      cachedRect = null;
     };
 
     const getEligibleButton = (target: EventTarget | null): HTMLButtonElement | null => {
@@ -27,29 +34,37 @@ export function useLiquidButtonFX() {
       return btn;
     };
 
-    const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse') return;
-      const btn = getEligibleButton(e.target);
+    const flushPointerMove = () => {
+      moveRaf = null;
+      const payload = pendingEvent;
+      pendingEvent = null;
+      if (!payload) return;
+
+      const btn = getEligibleButton(payload.target);
 
       if (activeBtn && activeBtn !== btn) {
         resetButton(activeBtn);
         activeBtn = null;
+        cachedRect = null;
       }
       if (!btn) return;
 
-      activeBtn = btn;
-      const rect = btn.getBoundingClientRect();
+      if (activeBtn !== btn || !cachedRect) {
+        activeBtn = btn;
+        cachedRect = btn.getBoundingClientRect();
+      }
+      const rect = cachedRect;
       if (rect.width === 0 || rect.height === 0) return;
 
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
+      const x = payload.clientX - rect.left;
+      const y = payload.clientY - rect.top;
       const px = (x / rect.width) * 100;
       const py = (y / rect.height) * 100;
 
       // Subtle magnetic drift — capped gently for big buttons, crisper on small icon controls
       const strength = rect.width < 120 ? 3.2 : 2.2;
-      const magX = ((x / rect.width) - 0.5) * 2 * strength;
-      const magY = ((y / rect.height) - 0.5) * 2 * Math.min(strength, 2.4);
+      const magX = (x / rect.width - 0.5) * 2 * strength;
+      const magY = (y / rect.height - 0.5) * 2 * Math.min(strength, 2.4);
 
       btn.style.setProperty('--lx', `${px.toFixed(1)}%`);
       btn.style.setProperty('--ly', `${py.toFixed(1)}%`);
@@ -58,7 +73,21 @@ export function useLiquidButtonFX() {
       btn.setAttribute('data-liquid-hover', 'true');
     };
 
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      pendingEvent = { target: e.target, clientX: e.clientX, clientY: e.clientY };
+      if (moveRaf === null) {
+        moveRaf = requestAnimationFrame(flushPointerMove);
+      }
+    };
+
     const onPointerLeave = () => {
+      if (moveRaf !== null) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = null;
+      }
+      pendingEvent = null;
+      cachedRect = null;
       if (activeBtn) {
         resetButton(activeBtn);
         activeBtn = null;
@@ -68,8 +97,8 @@ export function useLiquidButtonFX() {
     const onPointerDown = (e: PointerEvent) => {
       const btn = getEligibleButton(e.target);
       if (!btn) return;
+      const rect = btn === activeBtn && cachedRect ? cachedRect : btn.getBoundingClientRect();
       // Skip tiny bare unstyled backdrop buttons (e.g. full-screen drawer dimmers)
-      const rect = btn.getBoundingClientRect();
       if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.8) {
         return;
       }
@@ -112,11 +141,16 @@ export function useLiquidButtonFX() {
     document.addEventListener('pointermove', onPointerMove, { passive: true });
     document.addEventListener('pointerdown', onPointerDown, { passive: true });
     document.documentElement.addEventListener('mouseleave', onPointerLeave, { passive: true });
+    window.addEventListener('scroll', invalidateRect, { passive: true });
+    window.addEventListener('resize', invalidateRect, { passive: true });
 
     return () => {
+      if (moveRaf !== null) cancelAnimationFrame(moveRaf);
       document.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('pointerdown', onPointerDown);
       document.documentElement.removeEventListener('mouseleave', onPointerLeave);
+      window.removeEventListener('scroll', invalidateRect);
+      window.removeEventListener('resize', invalidateRect);
       if (activeBtn) resetButton(activeBtn);
     };
   }, []);

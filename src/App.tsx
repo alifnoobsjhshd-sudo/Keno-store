@@ -14,13 +14,15 @@ import { ModelShowcaseSection } from './components/ModelShowcaseSection';
 import { StoreProductsSection } from './components/StoreProductsSection';
 import { FooterSection } from './components/FooterSection';
 import { TermsPage } from './components/TermsPage';
-import { ProductDetailModal } from './components/ProductDetailModal';
+import { ProductCatalogPage } from './components/ProductCatalogPage';
 import { AdminPanel } from './components/AdminPanel';
 import { LoginPage } from './components/LoginPage';
 import { CartOrdersPage } from './components/CartOrdersPage';
 import { QuickViewModal } from './components/QuickViewModal';
 import { SavedDrawer } from './components/SavedDrawer';
+import { GlobalFluidOverlay } from './components/GlobalFluidOverlay';
 import { useLiquidButtonFX } from './hooks/useLiquidButtonFX';
+import { useSmoothScroll } from './hooks/useSmoothScroll';
 import { animateFlyToCart } from './utils/flyToCart';
 import {
   fetchCustomerAuthStatus,
@@ -49,7 +51,7 @@ function readStored<T>(key: string, fallback: T): T {
   }
 }
 
-type AppRoute = 'home' | 'admin' | 'terms' | 'login' | 'cart';
+type AppRoute = 'home' | 'admin' | 'terms' | 'login' | 'cart' | 'product';
 
 function resolveRoute(pathname: string): AppRoute {
   const normalized = pathname.replace(/\/+$/, '');
@@ -57,11 +59,41 @@ function resolveRoute(pathname: string): AppRoute {
   if (normalized === '/terms' || normalized === '/terms-and-conditions') return 'terms';
   if (normalized === '/login') return 'login';
   if (normalized === '/cart' || normalized === '/orders') return 'cart';
+  if (normalized.startsWith('/product/') && normalized.length > '/product/'.length) {
+    return 'product';
+  }
   return 'home';
 }
 
+function extractProductId(pathname: string): string | null {
+  const normalized = pathname.replace(/\/+$/, '');
+  if (!normalized.startsWith('/product/')) return null;
+  const raw = normalized.slice('/product/'.length);
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function extractVariantId(search: string): string | null {
+  if (!search) return null;
+  try {
+    return new URLSearchParams(search).get('variant');
+  } catch {
+    return null;
+  }
+}
+
 type PendingAction =
-  | { kind: 'add'; item: Omit<OrderItem, 'quantity'>; goToCart?: boolean }
+  | {
+      kind: 'add';
+      item: Omit<OrderItem, 'quantity'>;
+      quantity?: number;
+      goToCart?: boolean;
+      returnPath?: string;
+    }
   | { kind: 'openCart'; tab: 'cart' | 'orders' }
   | null;
 
@@ -70,6 +102,12 @@ export default function App() {
 
   const [route, setRoute] = useState<AppRoute>(() =>
     typeof window !== 'undefined' ? resolveRoute(window.location.pathname) : 'home'
+  );
+  const [activeProductId, setActiveProductId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? extractProductId(window.location.pathname) : null
+  );
+  const [activeProductVariantId, setActiveProductVariantId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? extractVariantId(window.location.search) : null
   );
   const [cartInitialTab, setCartInitialTab] = useState<'cart' | 'orders'>(() =>
     typeof window !== 'undefined' &&
@@ -87,12 +125,6 @@ export default function App() {
   const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
   const [storeLoading, setStoreLoading] = useState(true);
   const [storeError, setStoreError] = useState<string | null>(null);
-  const [selectedStoreProduct, setSelectedStoreProduct] = useState<StoreProduct | null>(
-    null
-  );
-  const [selectedVariantIdForModal, setSelectedVariantIdForModal] = useState<
-    string | null
-  >(null);
 
   // Customer auth state
   const [currentUser, setCurrentUser] = useState<CustomerUser | null>(null);
@@ -115,6 +147,16 @@ export default function App() {
   const [quickViewProduct, setQuickViewProduct] = useState<ProductItem | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const anyOverlayOpen = Boolean(quickViewProduct || savedOpen);
+  const { scrollTo: smoothScrollTo } = useSmoothScroll({
+    enabled:
+      route === 'home' || route === 'terms' || route === 'cart' || route === 'product',
+    paused: anyOverlayOpen,
+    routeKey: `${route}:${activeProductId ?? ''}`,
+  });
+  const smoothScrollToRef = useRef(smoothScrollTo);
+  smoothScrollToRef.current = smoothScrollTo;
+
   const showToast = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => {
@@ -130,6 +172,9 @@ export default function App() {
     });
   }, []);
 
+  const storefrontLoadedRef = useRef(false);
+  const visitedAdminRef = useRef(false);
+
   const loadStorefront = useCallback(async () => {
     setStoreLoading(true);
     setStoreError(null);
@@ -137,6 +182,7 @@ export default function App() {
       const data = await fetchStorefront();
       setStoreCategories(data.categories);
       setStoreProducts(data.products);
+      storefrontLoadedRef.current = true;
     } catch (err) {
       setStoreError(
         err instanceof Error ? err.message : 'Could not load store products.'
@@ -147,8 +193,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (route === 'home') {
-      void loadStorefront();
+    if (route === 'admin') {
+      visitedAdminRef.current = true;
+      return;
+    }
+    if (route === 'home' || route === 'cart' || route === 'product') {
+      if (!storefrontLoadedRef.current || visitedAdminRef.current) {
+        visitedAdminRef.current = false;
+        void loadStorefront();
+      }
     }
   }, [route, loadStorefront]);
 
@@ -184,6 +237,8 @@ export default function App() {
     const handlePopState = () => {
       const next = resolveRoute(window.location.pathname);
       setRoute(next);
+      setActiveProductId(extractProductId(window.location.pathname));
+      setActiveProductVariantId(extractVariantId(window.location.search));
       if (window.location.pathname.replace(/\/+$/, '') === '/orders') {
         setCartInitialTab('orders');
       }
@@ -192,20 +247,32 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const navigateTo = useCallback(
-    (path: '/' | '/admin' | '/terms' | '/login' | '/cart' | '/orders') => {
-      if (window.location.pathname !== path) {
-        window.history.pushState({}, '', path);
-      }
-      if (path === '/orders') setCartInitialTab('orders');
-      if (path === '/cart') setCartInitialTab('cart');
-      const nextRoute = resolveRoute(path);
-      setRoute(nextRoute);
-      if (nextRoute === 'terms') setActiveNav('terms');
-      if (nextRoute === 'home') setActiveNav('hero');
-      window.scrollTo({ top: 0, behavior: 'auto' });
+  const navigateTo = useCallback((path: string) => {
+    const [pathnamePart, searchPart = ''] = path.split('?');
+    const fullCurrent = `${window.location.pathname}${window.location.search}`;
+    if (fullCurrent !== path) {
+      window.history.pushState({}, '', path);
+    }
+    if (pathnamePart === '/orders') setCartInitialTab('orders');
+    if (pathnamePart === '/cart') setCartInitialTab('cart');
+    const nextRoute = resolveRoute(pathnamePart);
+    setRoute(nextRoute);
+    setActiveProductId(extractProductId(pathnamePart));
+    setActiveProductVariantId(extractVariantId(searchPart ? `?${searchPart}` : ''));
+    if (nextRoute === 'terms') setActiveNav('terms');
+    if (nextRoute === 'home') setActiveNav('hero');
+    smoothScrollToRef.current(0, true);
+  }, []);
+
+  const openProductPage = useCallback(
+    (product: StoreProduct, variant: ProductColorVariant | null = null) => {
+      const base = `/product/${encodeURIComponent(product.id)}`;
+      const fullPath = variant?.id
+        ? `${base}?variant=${encodeURIComponent(variant.id)}`
+        : base;
+      navigateTo(fullPath);
     },
-    []
+    [navigateTo]
   );
 
   // Redirect logged-out users away from /cart straight to /login
@@ -229,7 +296,6 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setQuickViewProduct(null);
-        setSelectedStoreProduct(null);
         setSavedOpen(false);
       }
     };
@@ -246,14 +312,21 @@ export default function App() {
   }, []);
 
   const mergeCartItem = useCallback(
-    (current: OrderItem[], item: Omit<OrderItem, 'quantity'>): OrderItem[] => {
+    (
+      current: OrderItem[],
+      item: Omit<OrderItem, 'quantity'>,
+      quantity = 1
+    ): OrderItem[] => {
+      const addQty = Math.min(Math.max(quantity, 1), 50);
       const existing = current.find((i) => i.key === item.key);
       if (existing) {
         return current.map((i) =>
-          i.key === item.key ? { ...i, quantity: Math.min(i.quantity + 1, 50) } : i
+          i.key === item.key
+            ? { ...i, quantity: Math.min(i.quantity + addQty, 50) }
+            : i
         );
       }
-      return [...current, { ...item, quantity: 1 }];
+      return [...current, { ...item, quantity: addQty }];
     },
     []
   );
@@ -262,35 +335,44 @@ export default function App() {
     (
       item: Omit<OrderItem, 'quantity'>,
       sourceEl: HTMLElement | null,
-      options?: { goToCart?: boolean }
+      options?: { goToCart?: boolean; quantity?: number }
     ) => {
+      const qty = options?.quantity ?? 1;
       if (!currentUser) {
+        const currentReturnPath =
+          typeof window !== 'undefined' && route === 'product'
+            ? `${window.location.pathname}${window.location.search}`
+            : '/';
         pendingActionRef.current = {
           kind: 'add',
           item,
+          quantity: qty,
           goToCart: options?.goToCart,
+          returnPath: currentReturnPath,
         };
-        setSelectedStoreProduct(null);
         setQuickViewProduct(null);
         setLoginReason(`Sign in to add "${item.name}" to your cart and place orders.`);
         navigateTo('/login');
         return;
       }
 
-      const nextCart = mergeCartItem(cart, item);
+      const nextCart = mergeCartItem(cart, item, qty);
       setCart(nextCart);
       void syncCartToServer(nextCart);
 
       if (options?.goToCart) {
-        setSelectedStoreProduct(null);
         setQuickViewProduct(null);
         navigateTo('/cart');
       } else {
         animateFlyToCart(sourceEl, item.image, triggerCartBump);
-        showToast(`Added ${item.name} (${item.size}) to cart`);
+        showToast(
+          qty > 1
+            ? `Added ${qty} × ${item.name} (${item.size}) to cart`
+            : `Added ${item.name} (${item.size}) to cart`
+        );
       }
     },
-    [currentUser, cart, mergeCartItem, syncCartToServer, navigateTo, triggerCartBump, showToast]
+    [currentUser, cart, route, mergeCartItem, syncCartToServer, navigateTo, triggerCartBump, showToast]
   );
 
   const handleAuthenticated = useCallback(
@@ -309,11 +391,11 @@ export default function App() {
       pendingActionRef.current = null;
 
       if (pending?.kind === 'add') {
-        const merged = mergeCartItem(serverCart, pending.item);
+        const merged = mergeCartItem(serverCart, pending.item, pending.quantity ?? 1);
         setCart(merged);
         void syncCartToServer(merged);
         showToast(`Welcome, ${user.name}! Added ${pending.item.name} to cart.`);
-        navigateTo(pending.goToCart ? '/cart' : '/');
+        navigateTo(pending.goToCart ? '/cart' : pending.returnPath || '/');
         if (!pending.goToCart) {
           window.setTimeout(triggerCartBump, 250);
         }
@@ -363,7 +445,8 @@ export default function App() {
     product: StoreProduct,
     size: string,
     sourceEl: HTMLElement | null,
-    variant: ProductColorVariant | null = null
+    variant: ProductColorVariant | null = null,
+    quantity = 1
   ) => {
     const resolvedVariant =
       variant ??
@@ -392,14 +475,16 @@ export default function App() {
         price: product.price,
         image,
       },
-      sourceEl
+      sourceEl,
+      { quantity }
     );
   };
 
   const handleBuyStoreProductNow = (
     product: StoreProduct,
     size: string,
-    variant: ProductColorVariant | null = null
+    variant: ProductColorVariant | null = null,
+    quantity = 1
   ) => {
     const resolvedVariant =
       variant ??
@@ -429,7 +514,7 @@ export default function App() {
         image,
       },
       null,
-      { goToCart: true }
+      { goToCart: true, quantity }
     );
   };
 
@@ -494,6 +579,71 @@ export default function App() {
     void syncCartToServer(next);
   };
 
+  const handleUpdateItemVariation = (
+    oldKey: string,
+    patch: {
+      size?: string;
+      colorName?: string;
+      colorHex?: string;
+      image?: string;
+    }
+  ) => {
+    const target = cart.find((item) => item.key === oldKey);
+    if (!target) return;
+
+    const nextSize = patch.size ?? target.size;
+    const nextColorName = patch.colorName ?? target.colorName;
+    const nextColorHex = patch.colorHex ?? target.colorHex;
+    const nextImage = patch.image ?? target.image;
+    const nextKey = `${target.productId}__${nextColorName}__${nextSize}`;
+
+    if (nextKey === oldKey) {
+      // Only image/hex may have refreshed
+      const refreshed = cart.map((item) =>
+        item.key === oldKey
+          ? {
+              ...item,
+              colorHex: nextColorHex,
+              image: nextImage,
+            }
+          : item
+      );
+      setCart(refreshed);
+      void syncCartToServer(refreshed);
+      return;
+    }
+
+    const existingDuplicate = cart.find((item) => item.key === nextKey);
+    const next = existingDuplicate
+      ? cart
+          .filter((item) => item.key !== oldKey)
+          .map((item) =>
+            item.key === nextKey
+              ? {
+                  ...item,
+                  quantity: Math.min(item.quantity + target.quantity, 50),
+                  colorHex: nextColorHex,
+                  image: nextImage,
+                }
+              : item
+          )
+      : cart.map((item) =>
+          item.key === oldKey
+            ? {
+                ...item,
+                key: nextKey,
+                size: nextSize,
+                colorName: nextColorName,
+                colorHex: nextColorHex,
+                image: nextImage,
+              }
+            : item
+        );
+
+    setCart(next);
+    void syncCartToServer(next);
+  };
+
   const handleClearCart = () => {
     setCart([]);
     void syncCartToServer([]);
@@ -506,8 +656,7 @@ export default function App() {
   };
 
   const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    smoothScrollTo(`#${id}`);
   };
 
   const cartCount = useMemo(
@@ -520,63 +669,15 @@ export default function App() {
     return allProducts.filter((p) => savedIds.includes(p.id));
   }, [savedIds]);
 
-  const selectedProductCategoryName = useMemo(() => {
-    if (!selectedStoreProduct?.categoryId) return 'Collection';
-    return (
-      storeCategories.find((c) => c.id === selectedStoreProduct.categoryId)?.name ??
-      'Collection'
-    );
-  }, [selectedStoreProduct, storeCategories]);
-
-  if (route === 'admin') {
-    return <AdminPanel onBackToStore={() => navigateTo('/')} />;
-  }
-
-  if (route === 'terms') {
-    return <TermsPage onBackToStore={() => navigateTo('/')} />;
-  }
-
-  if (route === 'login') {
-    return (
-      <LoginPage
-        reasonMessage={loginReason}
-        providers={oauthProviders}
-        onBackToStore={() => {
-          pendingActionRef.current = null;
-          setLoginReason(null);
-          navigateTo('/');
-        }}
-        onAuthenticated={handleAuthenticated}
-      />
-    );
-  }
-
-  if (route === 'cart') {
-    if (!currentUser) {
-      return (
-        <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-[#fff5fa] via-[#fdfdff] to-[#e9f2ff]">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#3b82f6]/30 border-t-[#2563eb]" />
-        </div>
-      );
-    }
-    return (
-      <CartOrdersPage
-        user={currentUser}
-        items={cart}
-        initialTab={cartInitialTab}
-        onUpdateQty={handleUpdateQty}
-        onRemoveItem={handleRemoveItem}
-        onClearCart={handleClearCart}
-        onBackToStore={() => navigateTo('/')}
-        onSignOut={handleSignOut}
-      />
-    );
-  }
+  const activeStoreProduct = useMemo(() => {
+    if (!activeProductId) return null;
+    return storeProducts.find((p) => p.id === activeProductId) ?? null;
+  }, [activeProductId, storeProducts]);
 
   const handleSelectNav = (nav: HeaderNavKey) => {
     setActiveNav(nav);
     if (nav === 'hero') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      smoothScrollTo(0);
     } else if (nav === 'preview') {
       scrollToSection('models-3d');
     } else if (nav === 'products') {
@@ -588,13 +689,111 @@ export default function App() {
     }
   };
 
+  const renderRouteContent = () => {
+    if (route === 'admin') {
+      return <AdminPanel onBackToStore={() => navigateTo('/')} />;
+    }
+
+    if (route === 'terms') {
+      return (
+        <TermsPage
+          onBackToStore={() => navigateTo('/')}
+          onScrollTop={() => smoothScrollTo(0)}
+        />
+      );
+    }
+
+    if (route === 'login') {
+      return (
+        <LoginPage
+          reasonMessage={loginReason}
+          providers={oauthProviders}
+          onBackToStore={() => {
+            pendingActionRef.current = null;
+            setLoginReason(null);
+            navigateTo('/');
+          }}
+          onAuthenticated={handleAuthenticated}
+        />
+      );
+    }
+
+    if (route === 'product') {
+      return (
+        <>
+          <ProductCatalogPage
+            product={activeStoreProduct}
+            categories={storeCategories}
+            allProducts={storeProducts}
+            loading={storeLoading}
+            initialVariantId={activeProductVariantId}
+            cartCount={cartCount}
+            cartBump={cartBump}
+            onBackToStore={() => {
+              navigateTo('/');
+              window.setTimeout(() => {
+                smoothScrollToRef.current('#products');
+              }, 80);
+            }}
+            onOpenHome={() => navigateTo('/')}
+            onOpenCart={handleOpenCart}
+            onSelectProduct={openProductPage}
+            onAddToBag={handleAddStoreProductToCart}
+            onBuyNow={handleBuyStoreProductNow}
+          />
+          {toast && (
+            <div
+              className="animate-scale-in fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/20 bg-[#18181b]/90 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md"
+              role="status"
+              aria-live="polite"
+            >
+              <Check className="h-3.5 w-3.5 text-[#38bdf8]" />
+              <span className="whitespace-nowrap">{toast}</span>
+            </div>
+          )}
+        </>
+      );
+    }
+
+    if (route === 'cart') {
+      if (!currentUser) {
+        return (
+          <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-[#fff5fa] via-[#fdfdff] to-[#e9f2ff]">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#3b82f6]/30 border-t-[#2563eb]" />
+          </div>
+        );
+      }
+      return (
+        <CartOrdersPage
+          user={currentUser}
+          items={cart}
+          products={storeProducts}
+          initialTab={cartInitialTab}
+          onUpdateQty={handleUpdateQty}
+          onUpdateVariation={handleUpdateItemVariation}
+          onRemoveItem={handleRemoveItem}
+          onClearCart={handleClearCart}
+          onBackToStore={() => navigateTo('/')}
+          onSignOut={handleSignOut}
+        />
+      );
+    }
+
+    return null;
+  };
+
+  const alternateRoute = renderRouteContent();
+
   return (
-    <div
-      className={`min-h-screen transition-colors duration-500 ${
-        themeMode === 'night' ? 'bg-[#06070c] text-white' : 'bg-[#f4f8ff] text-[#18181b]'
-      }`}
-    >
-      <Header
+    <>
+      <GlobalFluidOverlay />
+      {alternateRoute ?? (
+        <div
+          className={`min-h-screen transition-colors duration-500 ${
+            themeMode === 'night' ? 'bg-[#06070c] text-white' : 'bg-[#f4f8ff] text-[#18181b]'
+          }`}
+        >
+          <Header
         themeMode={themeMode}
         activeNav={activeNav}
         onSelectNav={handleSelectNav}
@@ -619,8 +818,6 @@ export default function App() {
         <HeroSection
           themeMode={themeMode}
           onToggleThemeMode={setThemeMode}
-          onExplore3D={() => scrollToSection('models-3d')}
-          onOpenLookbook={() => setQuickViewProduct(HERO_FEATURED_SHIRT)}
         />
 
         <ModelShowcaseSection models={CLOTH_3D_MODELS} />
@@ -632,8 +829,7 @@ export default function App() {
           error={storeError}
           searchQuery={searchQuery}
           onSelectProduct={(prod, variant) => {
-            setSelectedVariantIdForModal(variant?.id ?? null);
-            setSelectedStoreProduct(prod);
+            openProductPage(prod, variant);
           }}
           onQuickAdd={(prod, sourceEl, variant) => {
             const defaultSize =
@@ -650,19 +846,6 @@ export default function App() {
 
       <FooterSection
         onOpenTerms={() => navigateTo('/terms')}
-        onOpenAdmin={() => navigateTo('/admin')}
-      />
-
-      <ProductDetailModal
-        product={selectedStoreProduct}
-        categoryName={selectedProductCategoryName}
-        initialVariantId={selectedVariantIdForModal}
-        onClose={() => {
-          setSelectedStoreProduct(null);
-          setSelectedVariantIdForModal(null);
-        }}
-        onAddToBag={handleAddStoreProductToCart}
-        onBuyNow={handleBuyStoreProductNow}
       />
 
       <SavedDrawer
@@ -709,6 +892,8 @@ export default function App() {
           <span className="whitespace-nowrap">{toast}</span>
         </div>
       )}
-    </div>
+        </div>
+      )}
+    </>
   );
 }

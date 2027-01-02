@@ -1,146 +1,507 @@
 import { useEffect, useRef } from 'react';
-import { ArrowDown, ArrowUpRight, Moon, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import { HERO_DUAL_IMAGES } from '../data/catalog';
 import type { HeroThemeMode } from './Header';
 
 interface HeroSectionProps {
   themeMode: HeroThemeMode;
   onToggleThemeMode: (mode: HeroThemeMode) => void;
-  onExplore3D: () => void;
-  onOpenLookbook: () => void;
 }
 
-// Compact 125px radius (250px diameter) feathered spotlight reveal
-const REVEAL_RADIUS = 125;
+interface TrailStamp {
+  x: number;
+  y: number;
+  radius: number;
+  stretchX: number;
+  stretchY: number;
+  angle: number;
+  birth: number;
+  life: number;
+  wobble: number;
+}
+
+const MAX_STAMPS = 120;
+const STAMP_LIFE_MS = 980;
+const HOLD_RATIO = 0.22;
+const MASK_SCALE = 0.5;
+const PARALLAX_SCALE = 1.08;
+const PARALLAX_MAX_X_RATIO = 0.028;
+const PARALLAX_MAX_Y_RATIO = 0.022;
+const PARALLAX_MAX_X_PX = 36;
+const PARALLAX_MAX_Y_PX = 26;
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  canvasW: number,
+  canvasH: number,
+  shiftX = 0,
+  shiftY = 0,
+  scale = 1,
+) {
+  const imgW = img.naturalWidth;
+  const imgH = img.naturalHeight;
+  if (!imgW || !imgH || !canvasW || !canvasH) return;
+
+  const canvasRatio = canvasW / canvasH;
+  const imgRatio = imgW / imgH;
+
+  let drawW: number;
+  let drawH: number;
+
+  if (imgRatio > canvasRatio) {
+    drawH = canvasH;
+    drawW = canvasH * imgRatio;
+  } else {
+    drawW = canvasW;
+    drawH = canvasW / imgRatio;
+  }
+
+  const scaledW = drawW * scale;
+  const scaledH = drawH * scale;
+  const offsetX = (canvasW - scaledW) / 2 + shiftX;
+  const offsetY = (canvasH - scaledH) / 2 + shiftY;
+
+  ctx.drawImage(img, offsetX, offsetY, scaledW, scaledH);
+}
 
 export function HeroSection({
   themeMode,
   onToggleThemeMode,
-  onExplore3D,
-  onOpenLookbook,
 }: HeroSectionProps) {
   const heroRef = useRef<HTMLElement | null>(null);
-  const revealLayerRef = useRef<HTMLDivElement | null>(null);
-  const haloRef = useRef<HTMLDivElement | null>(null);
+  const bgLayerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const isNight = themeMode === 'night';
   const backgroundSrc = isNight ? HERO_DUAL_IMAGES.night : HERO_DUAL_IMAGES.day;
   const revealSrc = isNight ? HERO_DUAL_IMAGES.day : HERO_DUAL_IMAGES.night;
 
-  // High-frequency lerp state kept strictly outside React re-renders
-  const targetPosRef = useRef({ x: 0, y: 0 });
-  const currentPosRef = useRef({ x: 0, y: 0 });
-  const isVisibleRef = useRef(false);
+  // Live animation refs kept strictly outside React re-renders
+  const isNightRef = useRef(isNight);
+  const stampsRef = useRef<TrailStamp[]>([]);
+  const lastPointRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const smoothVelRef = useRef({ vx: 0, vy: 0 });
+  const parallaxTargetRef = useRef({ x: 0, y: 0 });
+  const parallaxCurrentRef = useRef({ x: 0, y: 0 });
+  const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const imagesRef = useRef<{ night: HTMLImageElement | null; day: HTMLImageElement | null }>({
+    night: null,
+    day: null,
+  });
+
+  useEffect(() => {
+    isNightRef.current = isNight;
+    // Clear existing trail smoothly on mode switch so the fresh reveal starts cleanly
+    stampsRef.current = [];
+    lastPointRef.current = null;
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }, [isNight]);
 
   useEffect(() => {
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const applyMask = (x: number, y: number, visible: boolean) => {
-      const revealEl = revealLayerRef.current;
-      const haloEl = haloRef.current;
-      if (revealEl) {
-        if (visible) {
-          const maskValue = `radial-gradient(circle ${REVEAL_RADIUS}px at ${x.toFixed(1)}px ${y.toFixed(1)}px, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 48%, rgba(0,0,0,0.68) 70%, rgba(0,0,0,0.2) 86%, rgba(0,0,0,0) 100%)`;
-          revealEl.style.maskImage = maskValue;
-          revealEl.style.webkitMaskImage = maskValue;
-          revealEl.style.opacity = '1';
-        } else {
-          revealEl.style.opacity = '0';
-        }
+    const el = heroRef.current;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Offscreen lower-res mask canvas for creamy feathering and crisp 60fps on mobile
+    const maskCanvas = document.createElement('canvas');
+    maskCanvasRef.current = maskCanvas;
+    const maskCtx = maskCanvas.getContext('2d');
+    if (!maskCtx) return;
+
+    // Preload both hero images so reveals are instant with zero CORS/network flicker
+    const loadHeroImg = (src: string, key: 'night' | 'day') => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = src;
+      img.onload = () => {
+        imagesRef.current[key] = img;
+      };
+      if (img.complete && img.naturalWidth > 0) {
+        imagesRef.current[key] = img;
       }
-      if (haloEl) {
-        if (visible) {
-          haloEl.style.transform = `translate3d(${(x - REVEAL_RADIUS).toFixed(1)}px, ${(y - REVEAL_RADIUS).toFixed(1)}px, 0)`;
-          haloEl.style.opacity = '1';
-        } else {
-          haloEl.style.opacity = '0';
-        }
+    };
+    loadHeroImg(HERO_DUAL_IMAGES.night, 'night');
+    loadHeroImg(HERO_DUAL_IMAGES.day, 'day');
+
+    const resize = () => {
+      const rect = el.getBoundingClientRect();
+      const width = Math.max(1, Math.round(rect.width));
+      const height = Math.max(1, Math.round(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      sizeRef.current = { width, height, dpr };
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+
+      maskCanvas.width = Math.max(1, Math.round(width * MASK_SCALE));
+      maskCanvas.height = Math.max(1, Math.round(height * MASK_SCALE));
+    };
+
+    resize();
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(el);
+
+    const getBrushRadius = () => {
+      const w = sizeRef.current.width;
+      if (w < 640) return 72;
+      if (w < 1024) return 96;
+      return 118;
+    };
+
+    const activeScale = prefersReducedMotion ? 1 : PARALLAX_SCALE;
+
+    const applyBgTransform = (px: number, py: number) => {
+      const bgLayer = bgLayerRef.current;
+      if (bgLayer) {
+        bgLayer.style.transform = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0) scale(${activeScale})`;
       }
     };
 
-    const tick = () => {
-      const lerp = prefersReducedMotion ? 1 : 0.15;
-      const dx = targetPosRef.current.x - currentPosRef.current.x;
-      const dy = targetPosRef.current.y - currentPosRef.current.y;
+    applyBgTransform(0, 0);
 
-      currentPosRef.current.x += dx * lerp;
-      currentPosRef.current.y += dy * lerp;
-
-      applyMask(currentPosRef.current.x, currentPosRef.current.y, isVisibleRef.current);
-
-      if (Math.abs(dx) > 0.2 || Math.abs(dy) > 0.2 || isVisibleRef.current) {
-        rafRef.current = requestAnimationFrame(tick);
-      } else {
+    const drawFrame = (now: number) => {
+      if (document.hidden) {
         rafRef.current = null;
+        return;
       }
+      const { dpr } = sizeRef.current;
+      const mw = maskCanvas.width;
+      const mh = maskCanvas.height;
+
+      // Smoothly lerp background parallax toward target mouse offset
+      const pTarget = parallaxTargetRef.current;
+      const pCurr = parallaxCurrentRef.current;
+      const pdx = pTarget.x - pCurr.x;
+      const pdy = pTarget.y - pCurr.y;
+      const pLerp = prefersReducedMotion ? 1 : 0.08;
+      pCurr.x += pdx * pLerp;
+      pCurr.y += pdy * pLerp;
+      const parallaxMoving = Math.abs(pdx) > 0.06 || Math.abs(pdy) > 0.06;
+      if (!parallaxMoving) {
+        pCurr.x = pTarget.x;
+        pCurr.y = pTarget.y;
+      }
+      applyBgTransform(pCurr.x, pCurr.y);
+
+      // Prune expired stamps
+      const stamps = stampsRef.current;
+      let writeIdx = 0;
+      for (let i = 0; i < stamps.length; i++) {
+        if (now - stamps[i].birth < stamps[i].life) {
+          stamps[writeIdx++] = stamps[i];
+        }
+      }
+      stamps.length = writeIdx;
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (stamps.length === 0) {
+        if (parallaxMoving) {
+          rafRef.current = requestAnimationFrame(drawFrame);
+        } else {
+          rafRef.current = null;
+        }
+        return;
+      }
+
+      const activeRevealImg = isNightRef.current
+        ? imagesRef.current.day
+        : imagesRef.current.night;
+
+      if (!activeRevealImg || !activeRevealImg.complete || activeRevealImg.naturalWidth === 0) {
+        rafRef.current = requestAnimationFrame(drawFrame);
+        return;
+      }
+
+      // 1. Render merged organic fluid brush mask on offscreen canvas
+      maskCtx.setTransform(1, 0, 0, 1, 0, 0);
+      maskCtx.clearRect(0, 0, mw, mh);
+
+      for (let i = 0; i < stamps.length; i++) {
+        const s = stamps[i];
+        const t = Math.min(1, Math.max(0, (now - s.birth) / s.life));
+
+        // Hold vibrant solid center, then smoothly dissolve & expand like soft mist
+        let alpha: number;
+        if (t < HOLD_RATIO) {
+          const intro = Math.min(1, (now - s.birth) / 90);
+          alpha = intro;
+        } else {
+          const fadeT = (t - HOLD_RATIO) / (1 - HOLD_RATIO);
+          // Smooth cubic ease-out dissolution
+          alpha = (1 - fadeT) * (1 - fadeT) * (1 - fadeT * 0.35);
+        }
+
+        if (alpha <= 0.01) continue;
+
+        const bloom = 1 + t * 0.24;
+        const sx = s.x * MASK_SCALE;
+        const sy = s.y * MASK_SCALE;
+        const r = s.radius * MASK_SCALE * bloom;
+
+        maskCtx.save();
+        maskCtx.translate(sx, sy);
+        maskCtx.rotate(s.angle);
+        maskCtx.scale(s.stretchX * (1 + s.wobble * 0.12), s.stretchY);
+
+        const grad = maskCtx.createRadialGradient(0, 0, r * 0.05, 0, 0, r);
+        grad.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(3)})`);
+        grad.addColorStop(0.36, `rgba(255,255,255,${(alpha * 0.96).toFixed(3)})`);
+        grad.addColorStop(0.62, `rgba(255,255,255,${(alpha * 0.66).toFixed(3)})`);
+        grad.addColorStop(0.82, `rgba(255,255,255,${(alpha * 0.22).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+
+        maskCtx.fillStyle = grad;
+        maskCtx.beginPath();
+        maskCtx.arc(0, 0, r, 0, Math.PI * 2);
+        maskCtx.fill();
+        maskCtx.restore();
+      }
+
+      // 2. Draw the crisp revealed hero photo clipped smoothly through the fluid mask
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(maskCanvas, 0, 0, canvas.width, canvas.height);
+
+      ctx.globalCompositeOperation = 'source-in';
+      drawCoverImage(
+        ctx,
+        activeRevealImg,
+        canvas.width,
+        canvas.height,
+        pCurr.x * dpr,
+        pCurr.y * dpr,
+        activeScale,
+      );
+
+      // 3. Whisper-light luminous tint rim behind the revealed fluid ribbon
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const rimColor = isNightRef.current
+        ? 'rgba(56, 189, 248, 0.34)'
+        : 'rgba(251, 113, 133, 0.32)';
+      const rimSecondary = isNightRef.current
+        ? 'rgba(244, 114, 182, 0.2)'
+        : 'rgba(249, 115, 22, 0.22)';
+
+      for (let i = 0; i < stamps.length; i += 2) {
+        const s = stamps[i];
+        const t = Math.min(1, Math.max(0, (now - s.birth) / s.life));
+        const rimAlpha = Math.max(0, (1 - t) * (1 - t)) * 0.45;
+        if (rimAlpha <= 0.01) continue;
+        const rimR = s.radius * (1.28 + t * 0.28);
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.rotate(s.angle);
+        ctx.scale(s.stretchX, s.stretchY);
+        const rimGrad = ctx.createRadialGradient(0, 0, rimR * 0.22, 0, 0, rimR);
+        rimGrad.addColorStop(0, rimColor);
+        rimGrad.addColorStop(0.55, rimSecondary);
+        rimGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = rimAlpha;
+        ctx.fillStyle = rimGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rimR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      rafRef.current = requestAnimationFrame(drawFrame);
     };
 
     const startLoop = () => {
-      if (rafRef.current === null) {
-        rafRef.current = requestAnimationFrame(tick);
+      if (rafRef.current === null && !document.hidden) {
+        rafRef.current = requestAnimationFrame(drawFrame);
       }
     };
 
-    const el = heroRef.current;
-    if (!el) return;
+    const pushStamp = (
+      x: number,
+      y: number,
+      vx: number,
+      vy: number,
+      now: number,
+      customRadius?: number,
+    ) => {
+      const baseR = customRadius ?? getBrushRadius();
+      const speed = Math.hypot(vx, vy);
+      const normalizedSpeed = Math.min(1, speed / 1.4);
+      const angle = speed > 0.04 ? Math.atan2(vy, vx) : (Math.random() - 0.5) * Math.PI;
+      // Fast motion stretches the stamp into a sweeping capsule ribbon like the video
+      const stretchX = 1 + normalizedSpeed * 1.15;
+      const stretchY = 1 - normalizedSpeed * 0.22;
+      const wobble = Math.sin(now * 0.008 + x * 0.015 + y * 0.012);
 
-    const getLocalCoords = (clientX: number, clientY: number) => {
-      const rect = el.getBoundingClientRect();
-      return {
-        x: clientX - rect.left,
-        y: clientY - rect.top,
+      const stamps = stampsRef.current;
+      stamps.push({
+        x,
+        y,
+        radius: baseR * (0.94 + Math.abs(wobble) * 0.14),
+        stretchX,
+        stretchY,
+        angle,
+        birth: now,
+        life: prefersReducedMotion ? 900 : STAMP_LIFE_MS,
+        wobble,
+      });
+
+      if (stamps.length > MAX_STAMPS) {
+        stamps.splice(0, stamps.length - MAX_STAMPS);
+      }
+    };
+
+    const updateParallaxTarget = (x: number, y: number, rect: DOMRect) => {
+      if (prefersReducedMotion || rect.width <= 0 || rect.height <= 0) {
+        parallaxTargetRef.current = { x: 0, y: 0 };
+        return;
+      }
+      const nx = Math.max(-1, Math.min(1, (x / rect.width) * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, (y / rect.height) * 2 - 1));
+      const maxX = Math.min(PARALLAX_MAX_X_PX, rect.width * PARALLAX_MAX_X_RATIO);
+      const maxY = Math.min(PARALLAX_MAX_Y_PX, rect.height * PARALLAX_MAX_Y_RATIO);
+      // Gentle opposite shift for natural depth parallax matching the video
+      parallaxTargetRef.current = { x: -nx * maxX, y: -ny * maxY };
+    };
+
+    let cachedHeroRect: DOMRect | null = null;
+    const clearHeroRect = () => {
+      cachedHeroRect = null;
+    };
+    window.addEventListener('scroll', clearHeroRect, { passive: true });
+    window.addEventListener('resize', clearHeroRect, { passive: true });
+
+    const handleMove = (clientX: number, clientY: number, isStart = false) => {
+      if (isStart || !cachedHeroRect) {
+        cachedHeroRect = el.getBoundingClientRect();
+      }
+      const rect = cachedHeroRect;
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const now = performance.now();
+
+      updateParallaxTarget(x, y, rect);
+
+      if (prefersReducedMotion) {
+        stampsRef.current = [];
+        pushStamp(x, y, 0, 0, now);
+        startLoop();
+        return;
+      }
+
+      const prev = lastPointRef.current;
+      if (!prev || isStart || now - prev.time > 260) {
+        smoothVelRef.current = { vx: 0, vy: 0 };
+        pushStamp(x, y, 0, 0, now, getBrushRadius() * 1.05);
+        lastPointRef.current = { x, y, time: now };
+        startLoop();
+        return;
+      }
+
+      const dt = Math.max(8, now - prev.time);
+      const dx = x - prev.x;
+      const dy = y - prev.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < 4) return;
+
+      const rawVx = dx / dt;
+      const rawVy = dy / dt;
+      smoothVelRef.current = {
+        vx: smoothVelRef.current.vx * 0.6 + rawVx * 0.4,
+        vy: smoothVelRef.current.vy * 0.6 + rawVy * 0.4,
       };
-    };
 
-    const showAt = (clientX: number, clientY: number, snapIfHidden = false) => {
-      const coords = getLocalCoords(clientX, clientY);
-      targetPosRef.current = coords;
-      if (!isVisibleRef.current || snapIfHidden) {
-        currentPosRef.current = { ...coords };
+      // Interpolate smoothly along fast sweeps so strokes form unbroken liquid ribbons
+      const stepSize = Math.max(16, getBrushRadius() * 0.24);
+      const steps = Math.min(10, Math.max(1, Math.ceil(dist / stepSize)));
+      for (let i = 1; i <= steps; i++) {
+        const frac = i / steps;
+        const ix = prev.x + dx * frac;
+        const iy = prev.y + dy * frac;
+        pushStamp(
+          ix,
+          iy,
+          smoothVelRef.current.vx,
+          smoothVelRef.current.vy,
+          now - (1 - frac) * Math.min(dt, 18),
+        );
       }
-      isVisibleRef.current = true;
+
+      lastPointRef.current = { x, y, time: now };
       startLoop();
     };
 
-    const hideSpotlight = () => {
-      isVisibleRef.current = false;
-      applyMask(currentPosRef.current.x, currentPosRef.current.y, false);
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') {
+        handleMove(e.clientX, e.clientY, false);
+      }
     };
-
-    const onPointerMove = (e: PointerEvent) => showAt(e.clientX, e.clientY, false);
     const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse') showAt(e.clientX, e.clientY, true);
+      if (e.pointerType !== 'touch') {
+        handleMove(e.clientX, e.clientY, true);
+      }
     };
     const onPointerLeave = (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') hideSpotlight();
+      if (e.pointerType === 'mouse') {
+        lastPointRef.current = null;
+        parallaxTargetRef.current = { x: 0, y: 0 };
+        startLoop();
+      }
     };
-    const onMouseLeave = () => hideSpotlight();
     const onTouchStart = (e: TouchEvent) => {
       const t = e.touches[0];
-      if (t) showAt(t.clientX, t.clientY, true);
+      if (t) handleMove(t.clientX, t.clientY, true);
     };
     const onTouchMove = (e: TouchEvent) => {
       const t = e.touches[0];
-      if (t) showAt(t.clientX, t.clientY, false);
+      if (t) handleMove(t.clientX, t.clientY, false);
+    };
+    const onTouchEnd = () => {
+      lastPointRef.current = null;
+      parallaxTargetRef.current = { x: 0, y: 0 };
+      startLoop();
     };
 
     el.addEventListener('pointermove', onPointerMove);
     el.addEventListener('pointerdown', onPointerDown);
     el.addEventListener('pointerleave', onPointerLeave);
-    el.addEventListener('mouseleave', onMouseLeave);
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('scroll', clearHeroRect);
+      window.removeEventListener('resize', clearHeroRect);
       el.removeEventListener('pointermove', onPointerMove);
       el.removeEventListener('pointerdown', onPointerDown);
       el.removeEventListener('pointerleave', onPointerLeave);
-      el.removeEventListener('mouseleave', onMouseLeave);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
   }, []);
@@ -152,51 +513,44 @@ export function HeroSection({
       className="relative flex min-h-[100svh] w-full flex-col justify-between overflow-hidden select-none"
       aria-label="Keno Store Interactive Day and Night Hero"
     >
-      {/* Background Image Layer */}
+      {/* Background Image Layer (smoothly shifted with mouse parallax) */}
       <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0d0a14]">
-        <img
-          key={`bg-${themeMode}`}
-          src={backgroundSrc}
-          alt={
-            isNight
-              ? 'Keno Store sunset coastal lookbook'
-              : 'Keno Store daylight coastal lookbook revealing K monogram shirt'
-          }
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-center transition-opacity duration-500"
-        />
+        <div
+          ref={bgLayerRef}
+          className="h-full w-full origin-center will-change-transform"
+        >
+          <img
+            key={`bg-${themeMode}`}
+            src={backgroundSrc}
+            alt={
+              isNight
+                ? 'Keno Store sunset coastal lookbook'
+                : 'Keno Store daylight coastal lookbook revealing K monogram shirt'
+            }
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover object-center transition-opacity duration-500"
+          />
+        </div>
       </div>
 
-      {/* 125px Radius Cursor-Following Spotlight Reveal Layer */}
-      <div
-        ref={revealLayerRef}
-        className="hero-spotlight-reveal pointer-events-none absolute inset-0 z-10 opacity-0 transition-opacity duration-200"
+      {/* Hidden preload hook keeps alternate image warm in browser cache */}
+      <img
+        src={revealSrc}
+        alt=""
         aria-hidden="true"
-      >
-        <img
-          key={`reveal-${themeMode}`}
-          src={revealSrc}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-center"
-        />
-      </div>
+        className="pointer-events-none absolute h-0 w-0 opacity-0"
+      />
 
-      {/* Soft Feathered Glowing Rim Ring (250px diameter matching 125px radius) */}
-      <div
-        ref={haloRef}
-        className="pointer-events-none absolute left-0 top-0 z-[11] h-[250px] w-[250px] rounded-full opacity-0 transition-opacity duration-200"
-        style={{
-          background: isNight
-            ? 'radial-gradient(circle, rgba(255,255,255,0) 52%, rgba(255,255,255,0.28) 72%, rgba(244,114,182,0.26) 84%, rgba(255,255,255,0) 100%)'
-            : 'radial-gradient(circle, rgba(225,29,116,0) 52%, rgba(236,72,153,0.34) 72%, rgba(147,51,234,0.22) 84%, rgba(0,0,0,0) 100%)',
-        }}
+      {/* Fluid Organic Brush-Trail Reveal Canvas (Afterglow-style lingering soft ribbons) */}
+      <canvas
+        ref={canvasRef}
+        className="pointer-events-none absolute inset-0 z-10 h-full w-full"
         aria-hidden="true"
       />
 
-      {/* Light edge scrims strictly on far left & far right edges for sharp readability */}
+      {/* Desktop/Tablet left & right edge scrims */}
       <div
-        className="pointer-events-none absolute inset-y-0 left-0 z-[12] w-[36%] transition-opacity duration-500"
+        className="pointer-events-none hidden inset-y-0 left-0 z-[12] w-[36%] transition-opacity duration-500 md:absolute md:block"
         style={{
           background: isNight
             ? 'linear-gradient(90deg, rgba(12,8,20,0.62) 0%, rgba(12,8,20,0) 100%)'
@@ -205,7 +559,7 @@ export function HeroSection({
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute inset-y-0 right-0 z-[12] w-[36%] transition-opacity duration-500"
+        className="pointer-events-none hidden inset-y-0 right-0 z-[12] w-[36%] transition-opacity duration-500 md:absolute md:block"
         style={{
           background: isNight
             ? 'linear-gradient(270deg, rgba(12,8,20,0.62) 0%, rgba(12,8,20,0) 100%)'
@@ -214,69 +568,87 @@ export function HeroSection({
         aria-hidden="true"
       />
 
-      {/* Foreground Symmetrical Layout — Equal Elements on Left & Right Only, Center 100% Open */}
-      <div className="relative z-20 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between px-5 pb-7 pt-24 sm:px-8 sm:pb-9 sm:pt-28 lg:px-12">
-        <div className="my-auto flex w-full items-center justify-between gap-6">
-          {/* LEFT SIDE (equal symmetry) */}
-          <div className="flex flex-col items-start text-left">
-            <span
-              className={`text-[11px] font-bold uppercase tracking-[0.26em] transition-colors duration-300 ${
-                isNight ? 'text-[#f9a8d4]' : 'text-[#be185d]'
-              }`}
-            >
-              Drop 01
-            </span>
-            <h1
-              className={`font-display mt-2 text-[clamp(2.2rem,5vw,4.6rem)] font-black italic leading-[0.9] tracking-[-0.035em] transition-colors duration-300 ${
-                isNight ? 'text-white' : 'text-[#18181b]'
-              }`}
-            >
-              Keno
-              <br />
-              <span className={isNight ? 'text-[#f472b6]' : 'text-[#e11d74]'}>
-                {isNight ? 'Afterglow' : 'Horizon'}
+      {/* Mobile-only top & bottom soft vignette scrims keeping the center portrait completely clear */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 z-[12] h-[34%] transition-opacity duration-500 md:hidden"
+        style={{
+          background: isNight
+            ? 'linear-gradient(180deg, rgba(8,6,14,0.72) 0%, rgba(8,6,14,0.28) 62%, rgba(8,6,14,0) 100%)'
+            : 'linear-gradient(180deg, rgba(255,255,255,0.78) 0%, rgba(255,255,255,0.34) 62%, rgba(255,255,255,0) 100%)',
+        }}
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-[12] h-[40%] transition-opacity duration-500 md:hidden"
+        style={{
+          background: isNight
+            ? 'linear-gradient(0deg, rgba(8,6,14,0.84) 0%, rgba(8,6,14,0.42) 60%, rgba(8,6,14,0) 100%)'
+            : 'linear-gradient(0deg, rgba(255,255,255,0.86) 0%, rgba(255,255,255,0.46) 60%, rgba(255,255,255,0) 100%)',
+        }}
+        aria-hidden="true"
+      />
+
+      {/* Foreground Layout — Minimal Lookbook Framing on Mobile & Desktop, Center Portrait 100% Open */}
+      <div className="relative z-20 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between px-4 pb-6 pt-20 sm:px-8 sm:pb-9 sm:pt-28 lg:px-12">
+        {/* --- MOBILE HERO (< md): Open center portrait, Keno Store at top, tagline above Night/Day switch --- */}
+        <div className="flex flex-1 flex-col justify-between py-2 md:hidden">
+          <div className="flex flex-col items-center pt-2 text-center">
+            <h1 className="font-hero text-[clamp(2.85rem,13vw,4rem)] font-bold italic leading-[0.95] tracking-[-0.02em] drop-shadow-[0_6px_22px_rgba(12,8,20,0.52)]">
+              <span className={isNight ? 'text-[#f472b6]' : 'text-[#ec4899]'}>
+                Keno
+              </span>{' '}
+              <span className="text-white drop-shadow-[0_4px_18px_rgba(15,23,42,0.55)]">
+                Store
               </span>
             </h1>
-            <button
-              type="button"
-              onClick={onExplore3D}
-              className="group glass-btn glass-btn-rose mt-6 inline-flex h-11 items-center gap-2 rounded-2xl px-5 text-xs font-bold uppercase tracking-[0.14em] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-12 sm:px-6"
-            >
-              <span>3D Models</span>
-              <ArrowDown className="h-4 w-4 group-hover:translate-y-0.5" />
-            </button>
           </div>
 
-          {/* RIGHT SIDE (exact mirror symmetry, no featured price card) */}
-          <div className="flex flex-col items-end text-right">
-            <span
-              className={`text-[11px] font-bold uppercase tracking-[0.26em] transition-colors duration-300 ${
-                isNight ? 'text-[#f9a8d4]' : 'text-[#be185d]'
+          <div className="mt-auto flex flex-col items-center pb-5 text-center">
+            <p
+              className={`font-tagline max-w-[290px] text-[clamp(1.25rem,5.4vw,1.65rem)] font-medium leading-[1.2] tracking-[0.01em] transition-colors duration-300 ${
+                isNight
+                  ? 'text-[#dfd9e6]/80 drop-shadow-[0_2px_10px_rgba(0,0,0,0.38)]'
+                  : 'text-[#312d38]/80'
               }`}
             >
-              Cotton-Linen
-            </span>
-            <div
-              className={`font-display mt-2 text-[clamp(2.2rem,5vw,4.6rem)] font-black italic leading-[0.9] tracking-[-0.035em] transition-colors duration-300 ${
-                isNight ? 'text-white' : 'text-[#18181b]'
-              }`}
-            >
-              Coastal
-              <br />
-              <span className={isNight ? 'text-[#f472b6]' : 'text-[#e11d74]'}>
-                {isNight ? 'Studio' : 'Wear'}
+              Find your{' '}
+              <span className={isNight ? 'font-semibold text-[#e6adc8]/85' : 'font-semibold text-[#ad4c78]/85'}>
+                best look
               </span>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenLookbook}
-              className={`group glass-btn mt-6 inline-flex h-11 items-center gap-2 rounded-2xl px-5 text-xs font-bold uppercase tracking-[0.14em] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] sm:h-12 sm:px-6 ${
-                isNight ? 'glass-btn-night' : 'glass-btn-day'
+            </p>
+          </div>
+        </div>
+
+        {/* --- DESKTOP & TABLET HERO (md+): Symmetrical Left/Right Typography, Center 100% Open --- */}
+        <div className="my-auto hidden w-full items-center justify-between gap-8 md:flex">
+          {/* LEFT SIDE: Keno (pink) Store (white) */}
+          <div className="flex flex-col items-start text-left">
+            <h2 className="font-hero text-[clamp(3.2rem,6vw,5.4rem)] font-bold italic leading-[0.94] tracking-[-0.02em] drop-shadow-[0_8px_28px_rgba(12,8,20,0.52)]">
+              <span className={isNight ? 'text-[#f472b6]' : 'text-[#ec4899]'}>
+                Keno
+              </span>
+              <br />
+              <span className="text-white drop-shadow-[0_4px_18px_rgba(15,23,42,0.55)]">
+                Store
+              </span>
+            </h2>
+          </div>
+
+          {/* RIGHT SIDE: Tagline (softened brightness, Outfit editorial font) */}
+          <div className="flex max-w-[340px] flex-col items-end text-right lg:max-w-[400px]">
+            <p
+              className={`font-tagline text-[clamp(1.85rem,3.2vw,2.9rem)] font-medium leading-[1.12] tracking-[-0.01em] transition-colors duration-300 ${
+                isNight
+                  ? 'text-[#dfd9e6]/82 drop-shadow-[0_3px_12px_rgba(0,0,0,0.36)]'
+                  : 'text-[#312d38]/80'
               }`}
             >
-              <span>Lookbook</span>
-              <ArrowUpRight className="h-4 w-4 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-            </button>
+              Find your
+              <br />
+              <span className={isNight ? 'font-semibold text-[#e6adc8]/85' : 'font-semibold text-[#ad4c78]/85'}>
+                best look
+              </span>
+            </p>
           </div>
         </div>
 
@@ -302,7 +674,7 @@ export function HeroSection({
             <button
               type="button"
               onClick={() => onToggleThemeMode('night')}
-              className={`group relative z-10 flex h-10 min-w-[100px] items-center justify-center gap-2 rounded-full px-4 text-xs font-bold uppercase tracking-[0.14em] transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] whitespace-nowrap ${
+              className={`group relative z-10 flex h-9 min-w-[88px] items-center justify-center gap-1.5 rounded-full px-3 text-[11px] font-bold uppercase tracking-[0.12em] transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] whitespace-nowrap sm:h-10 sm:min-w-[100px] sm:gap-2 sm:px-4 sm:text-xs sm:tracking-[0.14em] ${
                 isNight ? 'text-white' : 'text-[#3f3f46] hover:text-[#18181b]'
               }`}
             >
@@ -313,7 +685,7 @@ export function HeroSection({
             <button
               type="button"
               onClick={() => onToggleThemeMode('day')}
-              className={`group relative z-10 flex h-10 min-w-[100px] items-center justify-center gap-2 rounded-full px-4 text-xs font-bold uppercase tracking-[0.14em] transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] whitespace-nowrap ${
+              className={`group relative z-10 flex h-9 min-w-[88px] items-center justify-center gap-1.5 rounded-full px-3 text-[11px] font-bold uppercase tracking-[0.12em] transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] whitespace-nowrap sm:h-10 sm:min-w-[100px] sm:gap-2 sm:px-4 sm:text-xs sm:tracking-[0.14em] ${
                 !isNight ? 'text-white' : 'text-white/75 hover:text-white'
               }`}
             >

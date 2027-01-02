@@ -212,7 +212,7 @@ function spawnTrailDot(x: number, y: number, color: string, size: number) {
       { transform: `translate3d(${driftX}px, ${driftY}px, 0) scale(0.1)`, opacity: 0 },
     ],
     {
-      duration: 420 + Math.random() * 140,
+      duration: 240 + Math.random() * 90,
       easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
       fill: 'forwards',
     }
@@ -293,7 +293,7 @@ function spawnParticleBurst(cx: number, cy: number, count: number, palette: stri
         },
       ],
       {
-        duration: 500 + Math.random() * 200,
+        duration: 310 + Math.random() * 110,
         easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
         fill: 'forwards',
       }

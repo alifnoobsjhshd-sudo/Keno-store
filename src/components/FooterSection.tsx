@@ -13,10 +13,9 @@ import { STORE_CONTACT } from '../data/terms';
 
 interface FooterSectionProps {
   onOpenTerms: () => void;
-  onOpenAdmin: () => void;
 }
 
-export function FooterSection({ onOpenTerms, onOpenAdmin }: FooterSectionProps) {
+export function FooterSection({ onOpenTerms }: FooterSectionProps) {
   const [copiedPhone, setCopiedPhone] = useState(false);
 
   const handleCopyPhone = async () => {
@@ -38,7 +37,7 @@ export function FooterSection({ onOpenTerms, onOpenAdmin }: FooterSectionProps) 
       <div className="mx-auto max-w-[1440px]">
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:items-start">
           {/* Brand & Legal CTA Column */}
-          <div className="lg:col-span-5">
+          <div data-lusion-reveal className="lg:col-span-5">
             <div className="flex items-center gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#fdeaf2]">
                 <img
@@ -66,19 +65,11 @@ export function FooterSection({ onOpenTerms, onOpenAdmin }: FooterSectionProps) 
                 <FileText className="h-4 w-4 shrink-0" />
                 <span>Terms &amp; Conditions</span>
               </button>
-
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="glass-btn glass-btn-night inline-flex h-11 items-center rounded-xl px-5 text-xs font-semibold tracking-[0.04em] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899]"
-              >
-                Admin
-              </button>
             </div>
           </div>
 
           {/* Contact Details Column */}
-          <div className="lg:col-span-7">
+          <div data-lusion-reveal data-reveal-delay="120" className="lg:col-span-7">
             <h2 className="font-display text-lg font-bold tracking-[-0.02em] text-white sm:text-xl">
               Contact Us
             </h2>
@@ -149,7 +140,7 @@ export function FooterSection({ onOpenTerms, onOpenAdmin }: FooterSectionProps) 
                     <ArrowUpRight className="h-3.5 w-3.5 text-[#f472b6]" />
                     Facebook
                   </span>
-                  <p className="mt-2 truncate font-display text-sm font-bold text-white">
+                  <p className="mt-2 break-words font-display text-sm font-bold leading-snug text-white">
                     KenoStores Page
                   </p>
                 </div>
@@ -175,7 +166,7 @@ export function FooterSection({ onOpenTerms, onOpenAdmin }: FooterSectionProps) 
                 <Mail className="h-3.5 w-3.5 text-slate-500" />
                 <span>{STORE_CONTACT.email}</span>
               </a>
-              <span aria-hidden="true" className="text-slate-700">·</span>
+              <span aria-hidden="true" className="hidden text-slate-700 sm:inline">·</span>
               <a
                 href={STORE_CONTACT.instagramHref}
                 target="_blank"
@@ -184,7 +175,7 @@ export function FooterSection({ onOpenTerms, onOpenAdmin }: FooterSectionProps) 
               >
                 Instagram ({STORE_CONTACT.instagramLabel})
               </a>
-              <span aria-hidden="true" className="text-slate-700">·</span>
+              <span aria-hidden="true" className="hidden text-slate-700 sm:inline">·</span>
               <a
                 href={STORE_CONTACT.tiktokHref}
                 target="_blank"

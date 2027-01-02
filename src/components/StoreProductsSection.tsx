@@ -92,26 +92,28 @@ export function StoreProductsSection({
       className="relative w-full overflow-hidden bg-gradient-to-b from-[#0b0c12] via-[#0e1018] to-[#08090e] px-3 py-16 text-white sm:px-6 sm:py-24 lg:px-10"
       aria-label="Keno Store Products Collection"
     >
-      {/* Restrained dark atmospheric depth halos */}
+      {/* Restrained dark atmospheric depth halos (scroll-parallax) */}
       <div
-        className="pointer-events-none absolute -left-32 top-20 h-[360px] w-[360px] rounded-full blur-3xl"
+        data-parallax="0.55"
+        className="pointer-events-none absolute -left-32 top-20 h-[400px] w-[400px] rounded-full"
         style={{
           background:
-            'radial-gradient(circle, rgba(59,130,246,0.14) 0%, rgba(11,12,18,0) 74%)',
+            'radial-gradient(circle, rgba(59,130,246,0.13) 0%, rgba(59,130,246,0.05) 45%, rgba(11,12,18,0) 74%)',
         }}
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute -right-32 bottom-20 h-[360px] w-[360px] rounded-full blur-3xl"
+        data-parallax="-0.45"
+        className="pointer-events-none absolute -right-32 bottom-20 h-[400px] w-[400px] rounded-full"
         style={{
           background:
-            'radial-gradient(circle, rgba(236,72,153,0.12) 0%, rgba(11,12,18,0) 74%)',
+            'radial-gradient(circle, rgba(236,72,153,0.11) 0%, rgba(236,72,153,0.04) 45%, rgba(11,12,18,0) 74%)',
         }}
         aria-hidden="true"
       />
 
       <div className="relative z-10 mx-auto max-w-[1440px]">
-        <div className="mb-10 flex flex-col items-start text-left sm:mb-12">
+        <div data-lusion-reveal className="mb-10 flex flex-col items-start text-left sm:mb-12">
           <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#f472b6]">
             Collection
           </p>
@@ -165,7 +167,7 @@ export function StoreProductsSection({
         {!loading && !error && groupedSections.length > 0 && (
           <div className="space-y-12 sm:space-y-14">
             {groupedSections.map((group) => (
-              <div key={group.id}>
+              <div key={group.id} data-lusion-reveal className="lusion-scroll-skew">
                 {/* Category Heading */}
                 <div className="mb-4 flex items-baseline justify-between gap-4 border-b border-white/10 pb-2.5 sm:mb-5">
                   <h3 className="font-display text-lg font-bold tracking-[-0.02em] text-white sm:text-2xl">
@@ -181,8 +183,8 @@ export function StoreProductsSection({
                     New pieces arriving soon.
                   </p>
                 ) : (
-                  /* Non-scrolling full grid: 3 per line on mobile, 8 per line on desktop */
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-2.5 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 xl:gap-3">
+                  /* Non-scrolling full grid: 2 per line on phones for readable names/prices, 8 per line on desktop */
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-2.5 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 xl:gap-3">
                     {group.items.map((product) => {
                       const variants = Array.isArray(product.colorVariants)
                         ? product.colorVariants
@@ -209,6 +211,8 @@ export function StoreProductsSection({
                                   ? `${product.name} - ${activeVariant.name}`
                                   : product.name
                               }
+                              loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
                               className="h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105"
                             />
@@ -222,21 +226,21 @@ export function StoreProductsSection({
                             )}
                           </button>
 
-                          <div className="flex flex-1 flex-col justify-between gap-1.5 p-2 sm:p-2.5">
+                          <div className="flex flex-1 flex-col justify-between gap-2 p-2 sm:p-2.5">
                             <div className="space-y-1">
                               <button
                                 type="button"
                                 onClick={() => onSelectProduct(product, activeVariant)}
                                 className="block w-full text-left focus:outline-none"
                               >
-                                <h4 className="truncate font-display text-[11px] font-semibold leading-tight text-white transition-colors group-hover:text-[#93c5fd] sm:text-xs">
+                                <h4 className="line-clamp-2 break-words font-display text-xs font-semibold leading-snug text-white transition-colors group-hover:text-[#93c5fd]">
                                   {product.name}
                                 </h4>
                               </button>
 
                               {variants.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                  {variants.slice(0, 6).map((variant) => {
+                                  {variants.slice(0, 5).map((variant) => {
                                     const isSelected = activeVariant?.id === variant.id;
                                     return (
                                       <button
@@ -251,7 +255,7 @@ export function StoreProductsSection({
                                         }}
                                         title={variant.name}
                                         aria-label={`Select ${variant.name} colour for ${product.name}`}
-                                        className={`h-3.5 w-3.5 rounded-full border transition-transform ${
+                                        className={`h-3 w-3 rounded-full border transition-transform sm:h-3.5 sm:w-3.5 ${
                                           isSelected
                                             ? 'scale-115 border-white ring-1 ring-[#60a5fa]'
                                             : 'border-white/30 hover:scale-110'
@@ -262,17 +266,17 @@ export function StoreProductsSection({
                                       />
                                     );
                                   })}
-                                  {variants.length > 6 && (
+                                  {variants.length > 5 && (
                                     <span className="text-[9px] text-slate-400">
-                                      +{variants.length - 6}
+                                      +{variants.length - 5}
                                     </span>
                                   )}
                                 </div>
                               )}
                             </div>
 
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-display text-[11px] font-bold text-slate-100 tabular-nums sm:text-xs">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-display text-xs font-bold leading-none text-slate-100 whitespace-nowrap tabular-nums">
                                 {formatTaka(product.price)}
                               </span>
 

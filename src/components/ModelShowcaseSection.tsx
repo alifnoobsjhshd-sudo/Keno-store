@@ -103,6 +103,8 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
   const targetScaleRef = useRef(1.0);
   const rotOffsetRef = useRef(0);
   const inViewRef = useRef(false);
+  const canvasVisibleRef = useRef(true);
+  const wakeRenderRef = useRef<(() => void) | null>(null);
   const pendingModelRef = useRef<ClothModelSpec | null>(null);
   const switchTimerRef = useRef<number | null>(null);
   const loaderRef = useRef<GLTFLoader | null>(null);
@@ -139,7 +141,21 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
     );
 
     observer.observe(el);
-    return () => observer.disconnect();
+
+    const visibilityObserver = new IntersectionObserver(
+      (entries) => {
+        const isVisible = entries.some((entry) => entry.isIntersecting);
+        canvasVisibleRef.current = isVisible;
+        if (isVisible) wakeRenderRef.current?.();
+      },
+      { threshold: 0.01, rootMargin: '140px 0px' }
+    );
+    visibilityObserver.observe(el);
+
+    return () => {
+      observer.disconnect();
+      visibilityObserver.disconnect();
+    };
   }, []);
 
   const loadAndDisplayModel = (spec: ClothModelSpec, isInitial = false) => {
@@ -247,7 +263,8 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const maxDpr = window.innerWidth < 768 ? 1.5 : 1.75;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, maxDpr));
     renderer.setClearColor(0x000000, 0);
 
     const initW = Math.max(container.clientWidth, 1);
@@ -351,8 +368,17 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
       frameId = window.setTimeout(poll, 6);
     }
 
+    let running = false;
+
     function tick() {
-      if (disposed) return;
+      if (disposed) {
+        running = false;
+        return;
+      }
+      if (!canvasVisibleRef.current || document.hidden) {
+        running = false;
+        return;
+      }
       const now = performance.now();
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
@@ -396,10 +422,29 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
       else frameId = requestAnimationFrame(tick);
     }
 
-    tick();
+    const wakeRender = () => {
+      if (disposed || running || !canvasVisibleRef.current || document.hidden) return;
+      running = true;
+      lastTime = performance.now();
+      tick();
+    };
+    wakeRenderRef.current = wakeRender;
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && canvasVisibleRef.current) {
+        wakeRender();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    // Render one initial frame immediately so model is warm, then run loop while visible
+    wakeRender();
 
     return () => {
       disposed = true;
+      running = false;
+      wakeRenderRef.current = null;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (switchTimerRef.current !== null) {
         window.clearTimeout(switchTimerRef.current);
       }
@@ -429,80 +474,150 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
     <section
       ref={sectionRef}
       id="models-3d"
-      className="relative flex min-h-[100svh] w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#fff7fb] via-[#ffffff] to-[#fce7f3] px-9 py-20 text-[#18181b] sm:px-14 lg:px-16"
-      aria-label="See how our Product looks — Interactive 3D showcase"
+      className="relative flex min-h-[100svh] w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#f3d4e3] via-[#ebc2d6] to-[#e2aec8] px-4 pt-28 pb-24 text-[#18181b] sm:px-10 sm:pt-36 sm:pb-32 lg:px-16 lg:pt-44 lg:pb-36"
+      aria-label="See How Our Products Look. — Interactive 3D showcase"
     >
       {/* Twin vertical blue corner framing lines — Left side */}
       <div
-        className="pointer-events-none absolute left-2.5 top-1/2 h-[84%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#60a5fa]/25 via-[#2563eb] to-[#60a5fa]/25 shadow-[0_0_12px_rgba(37,99,235,0.35)] sm:left-4 sm:w-[2.5px] lg:left-5"
+        className="pointer-events-none absolute left-2.5 top-1/2 h-[84%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#60a5fa]/30 via-[#2563eb] to-[#60a5fa]/30 shadow-[0_0_12px_rgba(37,99,235,0.38)] sm:left-4 sm:w-[2.5px] lg:left-5"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute left-5 top-1/2 h-[54%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#93c5fd]/20 via-[#3b82f6] to-[#93c5fd]/20 shadow-[0_0_10px_rgba(59,130,246,0.28)] sm:left-7 lg:left-9"
+        className="pointer-events-none absolute left-5 top-1/2 h-[54%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#93c5fd]/24 via-[#3b82f6] to-[#93c5fd]/24 shadow-[0_0_10px_rgba(59,130,246,0.32)] sm:left-7 lg:left-9"
         aria-hidden="true"
       />
 
       {/* Twin vertical blue corner framing lines — Right side */}
       <div
-        className="pointer-events-none absolute right-2.5 top-1/2 h-[84%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#60a5fa]/25 via-[#2563eb] to-[#60a5fa]/25 shadow-[0_0_12px_rgba(37,99,235,0.35)] sm:right-4 sm:w-[2.5px] lg:right-5"
+        className="pointer-events-none absolute right-2.5 top-1/2 h-[84%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#60a5fa]/30 via-[#2563eb] to-[#60a5fa]/30 shadow-[0_0_12px_rgba(37,99,235,0.38)] sm:right-4 sm:w-[2.5px] lg:right-5"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute right-5 top-1/2 h-[54%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#93c5fd]/20 via-[#3b82f6] to-[#93c5fd]/20 shadow-[0_0_10px_rgba(59,130,246,0.28)] sm:right-7 lg:right-9"
+        className="pointer-events-none absolute right-5 top-1/2 h-[54%] w-[2px] -translate-y-1/2 rounded-full bg-gradient-to-b from-[#93c5fd]/24 via-[#3b82f6] to-[#93c5fd]/24 shadow-[0_0_10px_rgba(59,130,246,0.32)] sm:right-7 lg:right-9"
         aria-hidden="true"
       />
 
-      {/* Subtle pink atmospheric studio accents */}
+      {/* Soft deeper rose atmospheric studio accents (scroll-parallax depth) */}
       <div
-        className="pointer-events-none absolute -left-32 top-16 h-[380px] w-[380px] rounded-full blur-3xl"
+        data-parallax="0.6"
+        className="pointer-events-none absolute -left-32 top-16 h-[460px] w-[460px] rounded-full"
         style={{
           background:
-            'radial-gradient(circle, rgba(244,114,182,0.22) 0%, rgba(252,231,243,0.12) 55%, rgba(255,255,255,0) 78%)',
+            'radial-gradient(circle, rgba(219,39,119,0.20) 0%, rgba(236,72,153,0.11) 42%, rgba(235,194,214,0.03) 64%, rgba(235,194,214,0) 76%)',
         }}
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute -right-28 bottom-12 h-[420px] w-[420px] rounded-full blur-3xl"
+        data-parallax="-0.5"
+        className="pointer-events-none absolute -right-28 bottom-12 h-[480px] w-[480px] rounded-full"
         style={{
           background:
-            'radial-gradient(circle, rgba(236,72,153,0.20) 0%, rgba(251,207,232,0.14) 52%, rgba(255,255,255,0) 76%)',
+            'radial-gradient(circle, rgba(190,24,93,0.18) 0%, rgba(244,114,182,0.13) 40%, rgba(226,174,200,0.04) 64%, rgba(226,174,200,0) 76%)',
         }}
         aria-hidden="true"
       />
+
+      {/* Dreamy white cloud bank — Top edge */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-24 overflow-hidden sm:h-32 lg:h-40"
+        aria-hidden="true"
+      >
+        <div
+          className="absolute inset-x-0 top-0 h-20 sm:h-28"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.48) 52%, rgba(255,255,255,0) 100%)',
+          }}
+        />
+        <svg
+          viewBox="0 0 1440 200"
+          preserveAspectRatio="none"
+          className="absolute inset-x-0 top-0 h-full w-full"
+          fill="none"
+        >
+          {/* Back translucent cloud puffs */}
+          <path
+            d="M0 0H1440V84C1378 122 1308 136 1236 116C1162 152 1068 158 996 124C914 166 802 162 722 128C632 170 510 166 426 126C338 164 222 160 144 122C88 138 36 126 0 100V0Z"
+            fill="rgba(255,255,255,0.52)"
+          />
+          {/* Foreground crisp white cloud silhouette */}
+          <path
+            d="M0 0H1440V52C1394 88 1318 96 1262 72C1196 112 1094 114 1028 78C952 118 836 122 764 82C680 124 556 122 478 80C392 120 276 118 196 76C124 108 54 102 0 70V0Z"
+            fill="rgba(255,255,255,0.9)"
+          />
+        </svg>
+        <div
+          className="absolute inset-x-0 -top-4 h-20 sm:h-24"
+          style={{
+            background:
+              'radial-gradient(ellipse 38% 100% at 22% 24%, rgba(255,255,255,0.72) 0%, rgba(255,255,255,0.34) 42%, rgba(255,255,255,0) 74%), radial-gradient(ellipse 42% 100% at 54% 20%, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0.3) 44%, rgba(255,255,255,0) 74%), radial-gradient(ellipse 35% 100% at 84% 28%, rgba(255,255,255,0.7) 0%, rgba(255,255,255,0.32) 42%, rgba(255,255,255,0) 74%)',
+          }}
+        />
+      </div>
+
+      {/* Dreamy white cloud bank — Bottom edge */}
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-24 overflow-hidden sm:h-32 lg:h-40"
+        aria-hidden="true"
+      >
+        <div
+          className="absolute inset-x-0 bottom-0 h-20 sm:h-28"
+          style={{
+            background:
+              'linear-gradient(0deg, rgba(255,255,255,0.94) 0%, rgba(255,255,255,0.5) 54%, rgba(255,255,255,0) 100%)',
+          }}
+        />
+        <svg
+          viewBox="0 0 1440 200"
+          preserveAspectRatio="none"
+          className="absolute inset-x-0 bottom-0 h-full w-full"
+          fill="none"
+        >
+          {/* Back translucent cloud puffs */}
+          <path
+            d="M0 200H1440V116C1366 78 1282 70 1208 98C1124 52 1018 46 936 86C846 38 728 38 642 82C554 36 434 38 352 84C268 48 164 56 92 98C52 82 22 92 0 114V200Z"
+            fill="rgba(255,255,255,0.54)"
+          />
+          {/* Foreground crisp white cloud silhouette */}
+          <path
+            d="M0 200H1440V144C1388 110 1316 104 1254 128C1182 88 1076 86 1004 122C924 78 814 76 738 118C654 74 536 78 456 120C368 82 252 86 174 124C108 94 46 100 0 130V200Z"
+            fill="rgba(255,255,255,0.92)"
+          />
+        </svg>
+        <div
+          className="absolute inset-x-0 -bottom-4 h-20 sm:h-24"
+          style={{
+            background:
+              'radial-gradient(ellipse 40% 100% at 18% 76%, rgba(255,255,255,0.75) 0%, rgba(255,255,255,0.36) 42%, rgba(255,255,255,0) 74%), radial-gradient(ellipse 44% 100% at 50% 82%, rgba(255,255,255,0.72) 0%, rgba(255,255,255,0.34) 44%, rgba(255,255,255,0) 74%), radial-gradient(ellipse 38% 100% at 82% 72%, rgba(255,255,255,0.74) 0%, rgba(255,255,255,0.35) 42%, rgba(255,255,255,0) 74%)',
+          }}
+        />
+      </div>
 
       <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-col items-center">
-        {/* Section header text positioned on the left side */}
-        <div className="mb-6 w-full self-start text-left sm:mb-8">
-          <h2 className="font-display text-[clamp(2rem,4vw,3.5rem)] font-extrabold leading-[0.98] tracking-[-0.03em] [text-wrap:balance]">
-            <span className="bg-gradient-to-r from-[#1d4ed8] to-[#2563eb] bg-clip-text text-transparent">
-              See how our{' '}
-            </span>
-            <span className="bg-gradient-to-r from-[#7c3aed] to-[#9333ea] bg-clip-text text-transparent">
-              Product
-            </span>
-            <span className="bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] bg-clip-text text-transparent">
-              {' '}looks
-            </span>
+        {/* Section header text positioned on the left side with stylish Fraunces font & animated blue glow */}
+        <div data-lusion-reveal className="mb-5 w-full self-start text-left sm:mb-8">
+          <h2 className="showcase-glow-heading font-showcase inline-block text-[clamp(1.85rem,6.4vw,3.75rem)] font-bold italic leading-[1.08] tracking-[-0.02em] [text-wrap:balance]">
+            See How Our Products Look.
           </h2>
         </div>
 
         {/* Centered Blue Circle Stage + Right-Side Liquid Glass Model Switcher */}
-        <div className="relative flex w-full flex-col items-center justify-center lg:flex-row">
+        <div data-lusion-reveal="scale" data-reveal-delay="120" className="relative flex w-full flex-col items-center justify-center lg:flex-row">
           {/* Concentric Stage: Square WebGL Canvas locked exactly 1.18x over the Blue Circle */}
           <div className="relative flex items-center justify-center">
             {/* Soft blue ambient glow behind circle */}
             <div
-              className="pointer-events-none absolute h-[min(92vw,370px)] w-[min(92vw,370px)] rounded-full blur-3xl sm:h-[470px] sm:w-[470px] lg:h-[520px] lg:w-[520px]"
+              className="pointer-events-none absolute h-[min(86vw,340px)] w-[min(86vw,340px)] rounded-full sm:h-[520px] sm:w-[520px] lg:h-[570px] lg:w-[570px]"
               style={{
                 background:
-                  'radial-gradient(circle, rgba(59,130,246,0.34) 0%, rgba(147,197,253,0.22) 52%, rgba(255,255,255,0) 76%)',
+                  'radial-gradient(circle, rgba(59,130,246,0.32) 0%, rgba(147,197,253,0.20) 44%, rgba(147,197,253,0.06) 64%, rgba(255,255,255,0) 76%)',
               }}
               aria-hidden="true"
             />
 
             {/* Sculpted Blue Circle centered strictly behind the 3D garment */}
             <div
-              className="pointer-events-none absolute h-[min(80vw,310px)] w-[min(80vw,310px)] rounded-full sm:h-[400px] sm:w-[400px] lg:h-[440px] lg:w-[440px]"
+              className="pointer-events-none absolute h-[min(68vw,270px)] w-[min(68vw,270px)] rounded-full sm:h-[400px] sm:w-[400px] lg:h-[440px] lg:w-[440px]"
               style={{
                 background:
                   'radial-gradient(circle at 32% 28%, #93c5fd 0%, #3b82f6 50%, #1d4ed8 100%)',
@@ -515,7 +630,7 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
             {/* Square WebGL 3D Canvas (exact 1.18x concentric ratio with the blue circle, zero backdrop-filter) */}
             <div
               ref={mountRef}
-              className="relative z-10 h-[min(94vw,366px)] w-[min(94vw,366px)] cursor-grab active:cursor-grabbing sm:h-[472px] sm:w-[472px] lg:h-[520px] lg:w-[520px]"
+              className="relative z-10 h-[min(80vw,318px)] w-[min(80vw,318px)] cursor-grab active:cursor-grabbing sm:h-[472px] sm:w-[472px] lg:h-[520px] lg:w-[520px]"
               aria-label={`Interactive 3D view of ${activeModel.name}`}
             />
 
@@ -583,7 +698,7 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
                           <span className="block whitespace-nowrap font-display text-[13px] font-bold leading-tight tracking-[-0.01em] text-[#0f2f6d]">
                             {model.name}
                           </span>
-                          <span className="block whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.14em] text-[#db2777]">
+                          <span className="block whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9d174d]">
                             {model.category}
                           </span>
                         </div>
@@ -672,7 +787,7 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
                               <path d="M9 5L5 8l-2 4 4 2 1-2v11h12V12l1 2 4-2-2-4-4-3" />
                               <path d="M9 5l5 3 5-3M14 8v5" />
                             </>
-                          ) : model.id === 'emerald-hoodie' ? (
+                          ) : model.id === 'knit-hoodie' ? (
                             <>
                               <path d="M10 6a4 4 0 0 1 8 0l4 3 3 7-4 2-1-4v9H8v-9l-1 4-4-2 3-7 4-3z" />
                               <path d="M11 6.5c1 2 5 2 6 0M11 17h6" />
@@ -710,7 +825,7 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
 
                       {/* Subtle tooltip label on hover for inactive orbs */}
                       {!isActive && (
-                        <span className="pointer-events-none absolute right-[calc(100%+12px)] hidden whitespace-nowrap rounded-lg bg-[#0f172a]/85 px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-lg backdrop-blur-md transition-all duration-200 group-hover/orb:-translate-x-0.5 group-hover/orb:opacity-100 lg:block">
+                        <span className="pointer-events-none absolute right-[calc(100%+12px)] hidden whitespace-nowrap rounded-lg bg-[#0f172a]/85 px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-lg backdrop-blur-md transition-all duration-200 group-hover/orb:-translate-x-0.5 group-hover/orb:opacity-100 xl:block">
                           {model.name}
                         </span>
                       )}
@@ -722,7 +837,7 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
 
             {/* Mobile & Tablet staggered orbital wave */}
             <div className="flex flex-col items-center gap-3 lg:hidden">
-              <div className="flex items-center justify-center gap-2.5 sm:gap-3.5">
+              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3.5">
                 {models.map((model, idx) => {
                   const isActive = idx === activeIndex;
                   const isLower = idx % 2 === 1;
@@ -733,8 +848,8 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
                       onClick={() => handleSelectModel(idx)}
                       aria-pressed={isActive}
                       aria-label={`Switch to ${model.name}`}
-                      className={`relative flex h-12 w-12 items-center justify-center rounded-full transition-transform duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] sm:h-14 sm:w-14 ${
-                        isLower ? 'translate-y-4' : '-translate-y-1'
+                      className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-transform duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] sm:h-14 sm:w-14 ${
+                        isLower ? 'translate-y-3.5 sm:translate-y-4' : '-translate-y-1'
                       }`}
                     >
                       {isActive && (
@@ -772,7 +887,7 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
                               <path d="M9 5L5 8l-2 4 4 2 1-2v11h12V12l1 2 4-2-2-4-4-3" />
                               <path d="M9 5l5 3 5-3M14 8v5" />
                             </>
-                          ) : model.id === 'emerald-hoodie' ? (
+                          ) : model.id === 'knit-hoodie' ? (
                             <>
                               <path d="M10 6a4 4 0 0 1 8 0l4 3 3 7-4 2-1-4v9H8v-9l-1 4-4-2 3-7 4-3z" />
                               <path d="M11 6.5c1 2 5 2 6 0M11 17h6" />
@@ -800,9 +915,9 @@ export function ModelShowcaseSection({ models }: ModelShowcaseSectionProps) {
                   );
                 })}
               </div>
-              <p className="mt-4 text-center font-display text-sm font-bold text-[#0f2f6d]">
+              <p className="mt-6 text-center font-display text-sm font-bold text-[#0f2f6d] sm:mt-5">
                 {activeModel.name}{' '}
-                <span className="font-sans text-[11px] font-semibold uppercase tracking-[0.12em] text-[#db2777]">
+                <span className="font-sans text-[11px] font-semibold uppercase tracking-[0.12em] text-[#9d174d]">
                   · {activeModel.category}
                 </span>
               </p>

@@ -27,6 +27,7 @@ import {
 
 interface TermsPageProps {
   onBackToStore: () => void;
+  onScrollTop?: () => void;
 }
 
 const TOPIC_FILTERS: { id: TermsTopic; label: string }[] = [
@@ -37,7 +38,7 @@ const TOPIC_FILTERS: { id: TermsTopic; label: string }[] = [
   { id: 'legal', label: 'Privacy & Legal' },
 ];
 
-export function TermsPage({ onBackToStore }: TermsPageProps) {
+export function TermsPage({ onBackToStore, onScrollTop }: TermsPageProps) {
   const [topic, setTopic] = useState<TermsTopic>('all');
   const [query, setQuery] = useState('');
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
@@ -109,7 +110,7 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
   return (
     <div className="min-h-screen bg-[#0a0b11] text-slate-100 print:bg-white print:text-black">
       {/* Top Sticky Documentary Bar */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0a0b11]/85 backdrop-blur-2xl print:hidden">
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0a0b11]/85 backdrop-blur-2xl print:hidden">
         <div className="mx-auto flex h-16 max-w-[1320px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -140,7 +141,7 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
             <a
               href={STORE_CONTACT.termsFileUrl}
               download="KenoStores_Terms_and_Conditions.txt"
-              className="glass-btn glass-btn-blue-liquid inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap"
+              className="glass-btn glass-btn-blue-liquid inline-flex shrink-0 min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold leading-none whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">Download .txt</span>
@@ -149,7 +150,7 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
             <button
               type="button"
               onClick={() => window.print()}
-              className="glass-btn glass-btn-night inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap"
+              className="glass-btn glass-btn-night inline-flex shrink-0 min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold leading-none whitespace-nowrap"
             >
               <Printer className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">Print</span>
@@ -215,7 +216,7 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
 
         {/* Interactive Search, Topic Filters & Controls */}
         <section className="mt-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between print:hidden">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="-mx-4 flex flex-nowrap items-center gap-2 overflow-x-auto px-4 pb-1.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
             {TOPIC_FILTERS.map((item) => {
               const isActive = topic === item.id;
               return (
@@ -223,25 +224,25 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
                   key={item.id}
                   type="button"
                   onClick={() => setTopic(item.id)}
-                  className={`glass-btn h-9 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap ${
+                  className={`glass-btn inline-flex shrink-0 min-h-[38px] items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold leading-none whitespace-nowrap ${
                     isActive ? 'glass-btn-blue-liquid-active' : 'glass-btn-night'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
                 </button>
               );
             })}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 sm:w-64 sm:flex-initial">
+            <div className="relative min-w-[180px] flex-1 sm:w-64 sm:flex-initial">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search terms (e.g. Dhaka, refund)"
-                className="h-9 w-full rounded-xl border border-white/15 bg-white/[0.05] pl-9 pr-8 text-xs text-white placeholder-slate-400 focus:border-[#60a5fa] focus:outline-none"
+                className="h-9.5 w-full rounded-xl border border-white/15 bg-white/[0.05] pl-9 pr-8 text-xs text-white placeholder-slate-400 focus:border-[#60a5fa] focus:outline-none"
               />
               {query && (
                 <button
@@ -258,16 +259,16 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
             <button
               type="button"
               onClick={expandAll}
-              className="glass-btn glass-btn-night h-9 rounded-xl px-3 text-xs font-semibold whitespace-nowrap"
+              className="glass-btn glass-btn-night inline-flex shrink-0 min-h-[38px] items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold leading-none whitespace-nowrap"
             >
-              Expand All
+              <span>Expand All</span>
             </button>
             <button
               type="button"
               onClick={collapseAll}
-              className="glass-btn glass-btn-night h-9 rounded-xl px-3 text-xs font-semibold whitespace-nowrap"
+              className="glass-btn glass-btn-night inline-flex shrink-0 min-h-[38px] items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold leading-none whitespace-nowrap"
             >
-              Collapse All
+              <span>Collapse All</span>
             </button>
           </div>
         </section>
@@ -277,14 +278,14 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
           <button
             type="button"
             onClick={() => setTocOpenMobile((v) => !v)}
-            className="glass-btn glass-btn-night flex h-11 w-full items-center justify-between rounded-xl px-4 text-xs font-semibold"
+            className="glass-btn glass-btn-night flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-left text-xs font-semibold leading-snug"
           >
-            <span className="inline-flex items-center gap-2">
-              <List className="h-4 w-4 text-[#60a5fa]" />
-              Jump to Section (22 clauses)
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <List className="h-4 w-4 shrink-0 text-[#60a5fa]" />
+              <span>Jump to Section (22 clauses)</span>
             </span>
             <ChevronDown
-              className={`h-4 w-4 transition-transform duration-200 ${
+              className={`h-4 w-4 shrink-0 transition-transform duration-200 ${
                 tocOpenMobile ? 'rotate-180' : ''
               }`}
             />
@@ -365,9 +366,9 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
                     setTopic('all');
                     setQuery('');
                   }}
-                  className="glass-btn glass-btn-blue-liquid mt-4 inline-flex h-10 items-center rounded-xl px-4 text-xs font-bold"
+                  className="glass-btn glass-btn-blue-liquid mt-4 inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl px-5 py-2 text-xs font-bold leading-none whitespace-nowrap"
                 >
-                  Show All Sections
+                  <span>Show All Sections</span>
                 </button>
               </div>
             ) : (
@@ -448,10 +449,10 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
                         )}
 
                         {sec.isContactSection && (
-                          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                             <a
                               href={STORE_CONTACT.phoneHref}
-                              className="glass-btn glass-btn-blue-liquid flex h-11 items-center gap-2.5 rounded-xl px-4 text-xs font-bold"
+                              className="glass-btn glass-btn-blue-liquid flex min-h-[44px] items-center gap-2.5 rounded-xl px-4 py-2.5 text-xs font-bold leading-snug"
                             >
                               <Phone className="h-4 w-4 shrink-0" />
                               <span className="tabular-nums">{STORE_CONTACT.phoneDisplay}</span>
@@ -460,57 +461,57 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
                               href={STORE_CONTACT.whatsappHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="glass-btn glass-btn-night flex h-11 items-center justify-between gap-2 rounded-xl px-4 text-xs font-semibold"
+                              className="glass-btn glass-btn-night flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold leading-snug"
                             >
                               <span className="inline-flex items-center gap-2">
-                                <MessageCircle className="h-4 w-4 text-emerald-400" />
-                                WhatsApp
+                                <MessageCircle className="h-4 w-4 shrink-0 text-emerald-400" />
+                                <span>WhatsApp</span>
                               </span>
-                              <ArrowUpRight className="h-3.5 w-3.5" />
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                             </a>
                             <a
                               href={STORE_CONTACT.facebookHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="glass-btn glass-btn-rose flex h-11 items-center justify-between gap-2 rounded-xl px-4 text-xs font-bold"
+                              className="glass-btn glass-btn-rose flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-bold leading-snug"
                             >
                               <span>Facebook</span>
-                              <ArrowUpRight className="h-3.5 w-3.5" />
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                             </a>
                             <a
                               href={STORE_CONTACT.emailHref}
-                              className="glass-btn glass-btn-night flex h-11 items-center gap-2 rounded-xl px-4 text-xs font-semibold"
+                              className="glass-btn glass-btn-night flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold leading-snug"
                             >
                               <Mail className="h-4 w-4 shrink-0 text-[#f472b6]" />
-                              <span className="truncate">{STORE_CONTACT.email}</span>
+                              <span className="break-all">{STORE_CONTACT.email}</span>
                             </a>
                             <a
                               href={STORE_CONTACT.instagramHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="glass-btn glass-btn-night flex h-11 items-center justify-between gap-2 rounded-xl px-4 text-xs font-semibold"
+                              className="glass-btn glass-btn-night flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold leading-snug"
                             >
-                              <span className="truncate">Instagram {STORE_CONTACT.instagramLabel}</span>
+                              <span className="break-words">Instagram {STORE_CONTACT.instagramLabel}</span>
                               <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                             </a>
                             <a
                               href={STORE_CONTACT.tiktokHref}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="glass-btn glass-btn-night flex h-11 items-center justify-between gap-2 rounded-xl px-4 text-xs font-semibold"
+                              className="glass-btn glass-btn-night flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold leading-snug"
                             >
-                              <span className="truncate">TikTok {STORE_CONTACT.tiktokLabel}</span>
+                              <span className="break-words">TikTok {STORE_CONTACT.tiktokLabel}</span>
                               <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                             </a>
                             <a
                               href={STORE_CONTACT.website}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="glass-btn glass-btn-night flex h-11 items-center justify-between gap-2 rounded-xl px-4 text-xs font-semibold sm:col-span-2 lg:col-span-3"
+                              className="glass-btn glass-btn-night flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold leading-snug sm:col-span-2"
                             >
-                              <span className="inline-flex items-center gap-2">
-                                <Globe className="h-4 w-4 text-[#60a5fa]" />
-                                {STORE_CONTACT.website}
+                              <span className="inline-flex min-w-0 items-center gap-2">
+                                <Globe className="h-4 w-4 shrink-0 text-[#60a5fa]" />
+                                <span className="break-all">{STORE_CONTACT.website}</span>
                               </span>
                               <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                             </a>
@@ -534,18 +535,21 @@ export function TermsPage({ onBackToStore }: TermsPageProps) {
               <button
                 type="button"
                 onClick={onBackToStore}
-                className="group glass-btn glass-btn-blue-liquid-active inline-flex h-11 items-center gap-2 rounded-xl px-5 text-xs font-bold whitespace-nowrap"
+                className="group glass-btn glass-btn-blue-liquid-active inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold leading-none whitespace-nowrap"
               >
-                <ArrowLeft className="h-4 w-4 group-hover:-translate-x-0.5" />
+                <ArrowLeft className="h-4 w-4 shrink-0 group-hover:-translate-x-0.5" />
                 <span>Back to Keno Store</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                className="glass-btn glass-btn-night inline-flex h-11 items-center gap-2 rounded-xl px-4 text-xs font-semibold whitespace-nowrap"
+                onClick={() => {
+                  if (onScrollTop) onScrollTop();
+                  else window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="glass-btn glass-btn-night inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold leading-none whitespace-nowrap"
               >
-                <ArrowUp className="h-4 w-4" />
+                <ArrowUp className="h-4 w-4 shrink-0" />
                 <span>Back to Top</span>
               </button>
             </div>

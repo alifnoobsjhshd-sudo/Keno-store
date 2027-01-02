@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   ShoppingBag,
+  SlidersHorizontal,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -22,19 +23,33 @@ import type {
   CustomerUser,
   OrderItem,
   OrderStatus,
+  ProductColorVariant,
   StoreOrder,
+  StoreProduct,
 } from '../types/store';
 
 interface CartOrdersPageProps {
   user: CustomerUser;
   items: OrderItem[];
+  products: StoreProduct[];
   initialTab?: 'cart' | 'orders';
   onUpdateQty: (key: string, delta: number) => void;
+  onUpdateVariation: (
+    oldKey: string,
+    patch: {
+      size?: string;
+      colorName?: string;
+      colorHex?: string;
+      image?: string;
+    }
+  ) => void;
   onRemoveItem: (key: string) => void;
   onClearCart: () => void;
   onBackToStore: () => void;
   onSignOut: () => void;
 }
+
+const DEFAULT_SIZES = ['S', 'M', 'L', 'XL'];
 
 function getStatusBadge(status: OrderStatus) {
   switch (status) {
@@ -65,17 +80,38 @@ function getStatusBadge(status: OrderStatus) {
   }
 }
 
+function resolveItemCoverImage(
+  item: OrderItem,
+  product: StoreProduct | undefined
+): string {
+  if (product) {
+    const variants = Array.isArray(product.colorVariants)
+      ? product.colorVariants
+      : [];
+    const matched = variants.find(
+      (v) => v.name.toLowerCase() === (item.colorName || '').toLowerCase()
+    );
+    if (matched?.imageUrl) return matched.imageUrl;
+    if (item.image) return item.image;
+    if (product.coverImage) return product.coverImage;
+  }
+  return item.image;
+}
+
 export function CartOrdersPage({
   user,
   items,
+  products,
   initialTab = 'cart',
   onUpdateQty,
+  onUpdateVariation,
   onRemoveItem,
   onClearCart,
   onBackToStore,
   onSignOut,
 }: CartOrdersPageProps) {
   const [activeTab, setActiveTab] = useState<'cart' | 'orders'>(initialTab);
+  const [expandedEditorKey, setExpandedEditorKey] = useState<string | null>(null);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState<string | null>(null);
@@ -93,6 +129,12 @@ export function CartOrdersPage({
   const [placingOrder, setPlacingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<StoreOrder | null>(null);
+
+  const productMap = useMemo(() => {
+    const map = new Map<string, StoreProduct>();
+    for (const p of products) map.set(p.id, p);
+    return map;
+  }, [products]);
 
   useEffect(() => {
     setCustomerName((prev) => prev || user.name);
@@ -129,13 +171,55 @@ export function CartOrdersPage({
     void loadOrders();
   }, [loadOrders]);
 
-  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  // Resolve cart items with live admin variation images before display/checkout
+  const resolvedItems = useMemo(
+    () =>
+      items.map((item) => {
+        const product = productMap.get(item.productId);
+        const liveImage = resolveItemCoverImage(item, product);
+        return {
+          ...item,
+          image: liveImage,
+        };
+      }),
+    [items, productMap]
+  );
+
+  const total = resolvedItems.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  );
+
+  const handleSelectVariantColor = (
+    item: OrderItem,
+    product: StoreProduct,
+    variant: ProductColorVariant
+  ) => {
+    const nextImage = variant.imageUrl || product.coverImage || item.image;
+    const nextKey = `${item.productId}__${variant.name}__${item.size}`;
+    onUpdateVariation(item.key, {
+      colorName: variant.name,
+      colorHex: variant.hex || '#2563eb',
+      image: nextImage,
+    });
+    if (expandedEditorKey === item.key) {
+      setExpandedEditorKey(nextKey);
+    }
+  };
+
+  const handleSelectVariantSize = (item: OrderItem, nextSize: string) => {
+    const nextKey = `${item.productId}__${item.colorName}__${nextSize}`;
+    onUpdateVariation(item.key, { size: nextSize });
+    if (expandedEditorKey === item.key) {
+      setExpandedEditorKey(nextKey);
+    }
+  };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setCheckoutError(null);
 
-    if (items.length === 0) {
+    if (resolvedItems.length === 0) {
       setCheckoutError('Your cart is empty.');
       return;
     }
@@ -180,7 +264,7 @@ export function CartOrdersPage({
         postcode: postcode.trim(),
         deliveryAddress: deliveryAddress.trim(),
         notes: notes.trim(),
-        items,
+        items: resolvedItems,
       });
       setConfirmedOrder(created);
       setOrders((prev) => [created, ...prev]);
@@ -196,19 +280,19 @@ export function CartOrdersPage({
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#fff5fa] via-[#fdfdff] to-[#e9f2ff] text-[#18181b]">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-white/85 bg-white/80 backdrop-blur-2xl">
-        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-4 sm:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+      <header className="sticky top-0 z-40 border-b border-white/85 bg-white/85 backdrop-blur-2xl">
+        <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onBackToStore}
-              className="group glass-btn glass-btn-blue-liquid inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-[11px] font-bold uppercase tracking-[0.12em]"
+              className="group glass-btn glass-btn-blue-liquid inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold uppercase tracking-[0.1em] sm:h-10 sm:gap-1.5 sm:px-3.5 sm:tracking-[0.12em]"
             >
               <ArrowLeft className="h-3.5 w-3.5 group-hover:-translate-x-0.5" />
-              <span className="hidden sm:inline">Store</span>
+              <span>Store</span>
             </button>
             <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#fdeaf2]">
+              <span className="hidden h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#fdeaf2] sm:flex">
                 <img
                   src={KENO_LOGO_URL}
                   alt="KenoStores"
@@ -233,7 +317,8 @@ export function CartOrdersPage({
             <button
               type="button"
               onClick={onSignOut}
-              className="group glass-btn glass-btn-day inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-[11px] font-bold uppercase tracking-[0.12em]"
+              className="group glass-btn glass-btn-day inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-bold uppercase tracking-[0.1em] sm:h-10 sm:px-3.5 sm:tracking-[0.12em]"
+              aria-label="Sign out"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -242,22 +327,22 @@ export function CartOrdersPage({
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1200px] px-4 py-7 sm:px-8 sm:py-10">
+      <main className="mx-auto max-w-[1200px] px-3 py-5 sm:px-8 sm:py-10">
         {/* Tabs: Cart & Orders */}
-        <div className="mb-7 flex items-center gap-3">
+        <div className="mb-5 flex items-center gap-2.5 sm:mb-7 sm:gap-3">
           <button
             type="button"
             onClick={() => setActiveTab('cart')}
-            className={`glass-btn flex h-12 items-center gap-2.5 rounded-2xl px-6 text-xs font-bold uppercase tracking-[0.14em] ${
+            className={`glass-btn flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl px-4 text-xs font-bold uppercase tracking-[0.12em] sm:h-12 sm:flex-initial sm:px-6 sm:tracking-[0.14em] ${
               activeTab === 'cart'
                 ? 'glass-btn-blue-liquid-active'
                 : 'glass-btn-blue-liquid'
             }`}
           >
-            <ShoppingBag className="h-4 w-4" />
+            <ShoppingBag className="h-4 w-4 shrink-0" />
             <span>Cart</span>
             <span className="text-[11px] opacity-80 tabular-nums">
-              {items.reduce((sum, i) => sum + i.quantity, 0)}
+              {resolvedItems.reduce((sum, i) => sum + i.quantity, 0)}
             </span>
           </button>
 
@@ -267,13 +352,13 @@ export function CartOrdersPage({
               setActiveTab('orders');
               void loadOrders();
             }}
-            className={`glass-btn flex h-12 items-center gap-2.5 rounded-2xl px-6 text-xs font-bold uppercase tracking-[0.14em] ${
+            className={`glass-btn flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl px-4 text-xs font-bold uppercase tracking-[0.12em] sm:h-12 sm:flex-initial sm:px-6 sm:tracking-[0.14em] ${
               activeTab === 'orders'
                 ? 'glass-btn-blue-liquid-active'
                 : 'glass-btn-blue-liquid'
             }`}
           >
-            <Package className="h-4 w-4" />
+            <Package className="h-4 w-4 shrink-0" />
             <span>Orders</span>
             <span className="text-[11px] opacity-80 tabular-nums">{orders.length}</span>
           </button>
@@ -283,23 +368,23 @@ export function CartOrdersPage({
         {activeTab === 'cart' && (
           <>
             {confirmedOrder && (
-              <div className="animate-scale-in mb-7 rounded-3xl border border-emerald-200 bg-white p-6 shadow-sm sm:p-8">
+              <div className="animate-scale-in mb-6 rounded-3xl border border-emerald-200 bg-white p-5 shadow-sm sm:p-8">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="flex items-start gap-3.5">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
-                      <CheckCircle2 className="h-6 w-6" />
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700 sm:h-11 sm:w-11">
+                      <CheckCircle2 className="h-5 w-5 sm:h-6 sm:w-6" />
                     </div>
-                    <div>
-                      <h2 className="font-display text-xl font-extrabold text-[#18181b]">
+                    <div className="min-w-0">
+                      <h2 className="font-display text-lg font-extrabold text-[#18181b] sm:text-xl">
                         Order Placed — {confirmedOrder.orderNumber}
                       </h2>
-                      <p className="mt-1 text-sm text-[#475569]">
+                      <p className="mt-1 text-xs leading-relaxed text-[#475569] sm:text-sm">
                         Your order is saved with status <strong>Pending</strong>. KenoStores
                         will confirm your delivery fee based on your location during the
                         verification call or message.
                       </p>
-                      <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-xs font-medium text-[#334155]">
-                        <Mail className="h-3.5 w-3.5 text-[#2563eb]" />
+                      <div className="mt-3 inline-flex items-start gap-2 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-xs font-medium text-[#334155]">
+                        <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2563eb]" />
                         <span>
                           {confirmedOrder.emailSentCustomer && confirmedOrder.emailSentStore
                             ? `Verification sent to ${confirmedOrder.customerEmail} & notified store.`
@@ -317,7 +402,7 @@ export function CartOrdersPage({
                         setConfirmedOrder(null);
                         setActiveTab('orders');
                       }}
-                      className="glass-btn glass-btn-blue-liquid-active h-10 rounded-xl px-4 text-xs font-bold uppercase tracking-[0.12em]"
+                      className="glass-btn glass-btn-blue-liquid-active h-10 w-full rounded-xl px-4 text-xs font-bold uppercase tracking-[0.12em] sm:w-auto"
                     >
                       View Orders
                     </button>
@@ -326,8 +411,8 @@ export function CartOrdersPage({
               </div>
             )}
 
-            {items.length === 0 ? (
-              <div className="rounded-3xl border border-white/90 bg-white/80 px-6 py-16 text-center shadow-sm backdrop-blur-xl">
+            {resolvedItems.length === 0 ? (
+              <div className="rounded-3xl border border-white/90 bg-white/80 px-5 py-14 text-center shadow-sm backdrop-blur-xl sm:px-6 sm:py-16">
                 <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#eff6ff] text-[#2563eb]">
                   <ShoppingBag className="h-6 w-6" />
                 </div>
@@ -357,89 +442,219 @@ export function CartOrdersPage({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                {/* Left: Cart Items */}
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:gap-6">
+                {/* Left: Cart Items with Inline Variation Switcher */}
                 <div className="space-y-3 lg:col-span-7">
-                  {items.map((item) => (
-                    <div
-                      key={item.key}
-                      className="flex items-center gap-4 rounded-2xl border border-[#e2e8f0] bg-white/95 p-3.5 shadow-sm sm:p-4"
-                    >
-                      <div className="h-20 w-16 shrink-0 overflow-hidden rounded-xl bg-[#f1f5f9]">
-                        <img
-                          src={item.image}
-                          alt={item.name}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
+                  {resolvedItems.map((item) => {
+                    const product = productMap.get(item.productId);
+                    const colorVariants =
+                      product && Array.isArray(product.colorVariants)
+                        ? product.colorVariants
+                        : [];
+                    const sizeOptions =
+                      product && Array.isArray(product.sizes) && product.sizes.length > 0
+                        ? product.sizes
+                        : DEFAULT_SIZES;
+                    const canChangeVariation =
+                      colorVariants.length > 0 || sizeOptions.length > 1;
+                    const isEditorOpen = expandedEditorKey === item.key;
 
-                      <div className="min-w-0 flex-1">
-                        <h3 className="truncate font-display text-sm font-bold text-[#18181b] sm:text-base">
-                          {item.name}
-                        </h3>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#64748b]">
-                          {item.colorName && item.colorName !== 'Standard' && (
-                            <span className="inline-flex items-center gap-1">
-                              <span
-                                className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300"
-                                style={{ backgroundColor: item.colorHex || '#2563eb' }}
-                              />
-                              <span className="font-semibold text-[#334155]">
-                                {item.colorName}
+                    return (
+                      <div
+                        key={item.key}
+                        className="rounded-2xl border border-[#e2e8f0] bg-white/95 p-3 shadow-sm transition-colors sm:p-4"
+                      >
+                        <div className="flex items-start gap-3 sm:items-center sm:gap-4">
+                          {/* Cover Image (live admin variation image for selected colour) */}
+                          <div className="h-24 w-[76px] shrink-0 overflow-hidden rounded-xl border border-slate-100 bg-[#f1f5f9] sm:h-24 sm:w-20">
+                            <img
+                              src={item.image}
+                              alt={
+                                item.colorName && item.colorName !== 'Standard'
+                                  ? `${item.name} - ${item.colorName}`
+                                  : item.name
+                              }
+                              className="h-full w-full object-cover transition-opacity duration-200"
+                            />
+                          </div>
+
+                          {/* Product Info */}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <h3 className="line-clamp-2 break-words font-display text-sm font-bold leading-snug text-[#18181b] sm:text-base">
+                                {item.name}
+                              </h3>
+                              <button
+                                type="button"
+                                onClick={() => onRemoveItem(item.key)}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#94a3b8] hover:bg-rose-50 hover:text-rose-600 sm:h-8 sm:w-8"
+                                aria-label={`Remove ${item.name}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#64748b]">
+                              {item.colorName && item.colorName !== 'Standard' && (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className="inline-block h-3 w-3 rounded-full border border-slate-300 shadow-inner"
+                                    style={{ backgroundColor: item.colorHex || '#2563eb' }}
+                                  />
+                                  <span className="font-semibold text-[#334155]">
+                                    {item.colorName}
+                                  </span>
+                                </span>
+                              )}
+                              <span>
+                                Size:{' '}
+                                <span className="font-semibold text-[#334155]">
+                                  {item.size}
+                                </span>
                               </span>
-                              <span>·</span>
-                            </span>
-                          )}
-                          <span>
-                            Size: <span className="font-semibold text-[#334155]">{item.size}</span>
-                          </span>
-                        </p>
-                        <p className="font-display mt-1.5 text-sm font-extrabold text-[#1d4ed8] tabular-nums">
-                          {formatTaka(item.price * item.quantity)}
-                        </p>
-                      </div>
+                            </div>
 
-                      <div className="flex flex-col items-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onRemoveItem(item.key)}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[#94a3b8] hover:bg-rose-50 hover:text-rose-600"
-                          aria-label={`Remove ${item.name}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                            {/* Price + Qty row */}
+                            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-display text-sm font-extrabold text-[#1d4ed8] tabular-nums sm:text-base">
+                                {formatTaka(item.price * item.quantity)}
+                              </p>
 
-                        <div className="flex items-center gap-1 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onUpdateQty(item.key, -1)}
-                            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#1e3a8a] hover:bg-[#dbeafe]"
-                            aria-label="Decrease quantity"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="min-w-[24px] text-center text-xs font-bold tabular-nums text-[#18181b]">
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateQty(item.key, 1)}
-                            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#1e3a8a] hover:bg-[#dbeafe]"
-                            aria-label="Increase quantity"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
+                              <div className="flex items-center gap-2">
+                                {canChangeVariation && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedEditorKey((prev) =>
+                                        prev === item.key ? null : item.key
+                                      )
+                                    }
+                                    className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                                      isEditorOpen
+                                        ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8]'
+                                        : 'border-slate-200 bg-slate-50 text-[#334155] hover:border-[#93c5fd] hover:text-[#1d4ed8]'
+                                    }`}
+                                    aria-expanded={isEditorOpen}
+                                  >
+                                    <SlidersHorizontal className="h-3 w-3" />
+                                    <span>{isEditorOpen ? 'Done' : 'Change'}</span>
+                                  </button>
+                                )}
+
+                                <div className="flex items-center gap-0.5 rounded-xl border border-[#bfdbfe] bg-[#eff6ff] p-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateQty(item.key, -1)}
+                                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#1e3a8a] hover:bg-[#dbeafe]"
+                                    aria-label="Decrease quantity"
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </button>
+                                  <span className="min-w-[22px] text-center text-xs font-bold tabular-nums text-[#18181b]">
+                                    {item.quantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateQty(item.key, 1)}
+                                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#1e3a8a] hover:bg-[#dbeafe]"
+                                    aria-label="Increase quantity"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
                         </div>
+
+                        {/* Inline Variation Picker (Colour + Admin Variant Photo + Size) */}
+                        {isEditorOpen && canChangeVariation && (
+                          <div className="animate-scale-in mt-3 space-y-3 border-t border-slate-100 pt-3">
+                            {colorVariants.length > 0 && product && (
+                              <div>
+                                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#475569]">
+                                  Colour ·{' '}
+                                  <span className="text-[#1d4ed8]">
+                                    {item.colorName}
+                                  </span>
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                  {colorVariants.map((variant) => {
+                                    const active =
+                                      variant.name.toLowerCase() ===
+                                      (item.colorName || '').toLowerCase();
+                                    return (
+                                      <button
+                                        key={variant.id}
+                                        type="button"
+                                        onClick={() =>
+                                          handleSelectVariantColor(item, product, variant)
+                                        }
+                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-xs font-semibold transition-all ${
+                                          active
+                                            ? 'border-[#2563eb] bg-[#eff6ff] text-[#1e3a8a] ring-1 ring-[#2563eb]/30'
+                                            : 'border-slate-200 bg-white text-[#334155] hover:border-[#93c5fd]'
+                                        }`}
+                                      >
+                                        {variant.imageUrl ? (
+                                          <img
+                                            src={variant.imageUrl}
+                                            alt={variant.name}
+                                            className="h-5 w-5 rounded-md object-cover border border-black/10"
+                                          />
+                                        ) : (
+                                          <span
+                                            className="h-3.5 w-3.5 rounded-full border border-black/15"
+                                            style={{
+                                              backgroundColor: variant.hex || '#2563eb',
+                                            }}
+                                          />
+                                        )}
+                                        <span>{variant.name}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            <div>
+                              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#475569]">
+                                Size ·{' '}
+                                <span className="text-[#1d4ed8]">{item.size}</span>
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {sizeOptions.map((sz) => {
+                                  const active = sz === item.size;
+                                  return (
+                                    <button
+                                      key={sz}
+                                      type="button"
+                                      onClick={() => handleSelectVariantSize(item, sz)}
+                                      className={`h-8 min-w-[40px] rounded-lg border px-2.5 text-xs font-bold transition-all ${
+                                        active
+                                          ? 'border-[#2563eb] bg-[#2563eb] text-white shadow-sm'
+                                          : 'border-slate-200 bg-white text-[#334155] hover:border-[#93c5fd]'
+                                      }`}
+                                    >
+                                      {sz}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Right: Delivery & Place Order Form */}
                 <form
                   onSubmit={handleSubmitOrder}
                   noValidate
-                  className="rounded-3xl border border-white/90 bg-white/90 p-5 shadow-[0_20px_50px_-24px_rgba(37,99,235,0.2)] backdrop-blur-xl sm:p-6 lg:col-span-5"
+                  className="rounded-3xl border border-white/90 bg-white/90 p-4 shadow-[0_20px_50px_-24px_rgba(37,99,235,0.2)] backdrop-blur-xl sm:p-6 lg:col-span-5"
                 >
                   <h2 className="font-display text-xl font-extrabold text-[#18181b]">
                     Delivery Details
@@ -449,7 +664,52 @@ export function CartOrdersPage({
                     you place the order.
                   </p>
 
-                  <div className="mt-5 space-y-3.5">
+                  {/* Compact Selected Variations Preview inside Checkout */}
+                  <div className="mt-4 space-y-2 rounded-2xl border border-slate-100 bg-slate-50/80 p-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#475569]">
+                      Selected Items ({resolvedItems.reduce((s, i) => s + i.quantity, 0)})
+                    </p>
+                    <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
+                      {resolvedItems.map((item) => (
+                        <div
+                          key={`summary-${item.key}`}
+                          className="flex items-center justify-between gap-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <img
+                              src={item.image}
+                              alt={item.name}
+                              className="h-10 w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-cover"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-[#18181b]">
+                                {item.name}
+                              </p>
+                              <p className="flex flex-wrap items-center gap-1 text-[11px] text-[#64748b]">
+                                {item.colorName && item.colorName !== 'Standard' && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <span
+                                      className="inline-block h-2 w-2 rounded-full border border-slate-300"
+                                      style={{ backgroundColor: item.colorHex || '#2563eb' }}
+                                    />
+                                    <span>{item.colorName}</span>
+                                    <span>·</span>
+                                  </span>
+                                )}
+                                <span>{item.size}</span>
+                                <span>× {item.quantity}</span>
+                              </p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-xs font-bold text-[#1d4ed8] tabular-nums">
+                            {formatTaka(item.price * item.quantity)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 space-y-3.5">
                     <div>
                       <label
                         htmlFor="ord-name"
@@ -671,10 +931,10 @@ export function CartOrdersPage({
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-2xl font-extrabold text-[#18181b]">
+                <h2 className="font-display text-xl font-extrabold text-[#18181b] sm:text-2xl">
                   Your Orders
                 </h2>
-                <p className="text-sm text-[#64748b]">
+                <p className="text-xs text-[#64748b] sm:text-sm">
                   Live status updates set by KenoStores admin appear here.
                 </p>
               </div>
@@ -721,16 +981,16 @@ export function CartOrdersPage({
                   return (
                     <article
                       key={order.id}
-                      className="rounded-3xl border border-[#e2e8f0] bg-white/95 p-5 shadow-sm sm:p-6"
+                      className="rounded-3xl border border-[#e2e8f0] bg-white/95 p-4 shadow-sm sm:p-6"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e2e8f0] pb-4">
+                      <div className="flex flex-col gap-3 border-b border-[#e2e8f0] pb-4 sm:flex-row sm:items-start sm:justify-between">
                         <div>
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <h3 className="font-display text-lg font-extrabold text-[#18181b]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-base font-extrabold text-[#18181b] sm:text-lg">
                               {order.orderNumber}
                             </h3>
                             <span
-                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.08em] ${badge.className}`}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.08em] ${badge.className}`}
                             >
                               <StatusIcon className="h-3.5 w-3.5" />
                               {badge.label}
@@ -742,55 +1002,61 @@ export function CartOrdersPage({
                           </p>
                         </div>
 
-                        <div className="text-right">
+                        <div className="flex items-baseline justify-between gap-2 sm:block sm:text-right">
                           <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#64748b]">
                             Total
                           </p>
-                          <p className="font-display text-xl font-extrabold text-[#1d4ed8] tabular-nums">
+                          <p className="font-display text-lg font-extrabold text-[#1d4ed8] tabular-nums sm:text-xl">
                             {formatTaka(order.total)}
                           </p>
                         </div>
                       </div>
 
                       <div className="mt-4 space-y-2.5">
-                        {order.items.map((item) => (
-                          <div
-                            key={`${order.id}-${item.key}`}
-                            className="flex items-center justify-between gap-3"
-                          >
-                            <div className="flex min-w-0 items-center gap-3">
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                className="h-12 w-10 shrink-0 rounded-lg bg-[#f1f5f9] object-cover"
-                              />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-semibold text-[#18181b]">
-                                  {item.name}
-                                </p>
-                                <p className="flex flex-wrap items-center gap-1.5 text-xs text-[#64748b]">
-                                  {item.colorName && item.colorName !== 'Standard' && (
-                                    <span className="inline-flex items-center gap-1">
-                                      <span
-                                        className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300"
-                                        style={{
-                                          backgroundColor: item.colorHex || '#2563eb',
-                                        }}
-                                      />
-                                      {item.colorName} ·
+                        {order.items.map((item) => {
+                          const cover = resolveItemCoverImage(
+                            item,
+                            productMap.get(item.productId)
+                          );
+                          return (
+                            <div
+                              key={`${order.id}-${item.key}`}
+                              className="flex items-center justify-between gap-3"
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <img
+                                  src={cover}
+                                  alt={item.name}
+                                  className="h-12 w-10 shrink-0 rounded-lg bg-[#f1f5f9] object-cover"
+                                />
+                                <div className="min-w-0">
+                                  <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-[#18181b]">
+                                    {item.name}
+                                  </p>
+                                  <p className="flex flex-wrap items-center gap-1.5 text-xs text-[#64748b]">
+                                    {item.colorName && item.colorName !== 'Standard' && (
+                                      <span className="inline-flex items-center gap-1">
+                                        <span
+                                          className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300"
+                                          style={{
+                                            backgroundColor: item.colorHex || '#2563eb',
+                                          }}
+                                        />
+                                        {item.colorName} ·
+                                      </span>
+                                    )}
+                                    <span>
+                                      Size {item.size} · Qty {item.quantity}
                                     </span>
-                                  )}
-                                  <span>
-                                    Size {item.size} · Qty {item.quantity}
-                                  </span>
-                                </p>
+                                  </p>
+                                </div>
                               </div>
+                              <span className="shrink-0 text-sm font-bold text-[#334155] tabular-nums">
+                                {formatTaka(item.price * item.quantity)}
+                              </span>
                             </div>
-                            <span className="shrink-0 text-sm font-bold text-[#334155] tabular-nums">
-                              {formatTaka(item.price * item.quantity)}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       <div className="mt-4 space-y-1 rounded-xl bg-[#f8fafc] px-3.5 py-2.5 text-xs text-[#475569]">

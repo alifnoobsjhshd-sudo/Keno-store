@@ -179,7 +179,7 @@ export function LoginPage({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#fff5fa] via-[#fdfdff] to-[#e8f2ff] px-4 py-10 text-[#18181b]">
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#fff5fa] via-[#fdfdff] to-[#e8f2ff] px-3.5 py-6 text-[#18181b] sm:px-4 sm:py-10">
       {/* Soft brand atmosphere halos */}
       <div
         className="pointer-events-none absolute -left-28 top-10 h-[360px] w-[360px] rounded-full blur-3xl"
@@ -198,7 +198,7 @@ export function LoginPage({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-[440px] rounded-3xl border border-white/90 bg-white/80 p-6 shadow-[0_28px_70px_-24px_rgba(37,99,235,0.22),inset_0_1.5px_0_rgba(255,255,255,0.98)] backdrop-blur-2xl sm:p-8">
+      <div className="relative z-10 w-full max-w-[440px] rounded-3xl border border-white/90 bg-white/80 p-5 shadow-[0_28px_70px_-24px_rgba(37,99,235,0.22),inset_0_1.5px_0_rgba(255,255,255,0.98)] backdrop-blur-2xl sm:p-8">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-[#fdeaf2]">

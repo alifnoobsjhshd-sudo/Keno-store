@@ -132,17 +132,17 @@ export function ProductDetailModal({
         <button
           type="button"
           onClick={onClose}
-          className="glass-btn glass-btn-day absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-xl"
+          className="glass-btn glass-btn-day absolute right-3 top-3 z-20 flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 shadow-md sm:right-4 sm:top-4 sm:h-10 sm:w-10"
           aria-label="Close"
         >
           <X className="h-4 w-4" />
         </button>
 
         {/* Left: Cover + Variant + Gallery + Video Viewer */}
-        <div className="flex flex-col gap-3 bg-[#fff5fa] p-5 md:col-span-7 md:p-6">
+        <div className="flex flex-col gap-2.5 bg-[#fff5fa] p-4 sm:gap-3 sm:p-5 md:col-span-7 md:p-6">
           <div
             ref={mediaContainerRef}
-            className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl bg-[#fce7f3]/70"
+            className="relative aspect-square max-h-[42vh] w-full overflow-hidden rounded-2xl bg-[#fce7f3]/70 md:aspect-[4/5] md:max-h-none"
           >
             {activeMedia?.kind === 'video' ? (
               <video
@@ -204,7 +204,7 @@ export function ProductDetailModal({
         </div>
 
         {/* Right: Details & Actions */}
-        <div className="flex flex-col justify-between gap-6 p-6 md:col-span-5 md:p-8">
+        <div className="flex flex-col justify-between gap-5 p-4 sm:gap-6 sm:p-6 md:col-span-5 md:p-8">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#db2777]">
               {categoryName}

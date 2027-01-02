@@ -60,9 +60,9 @@ export function Header({
   };
 
   return (
-    <header className="fixed inset-x-0 top-0 z-40 px-3 pt-3 sm:px-6 sm:pt-4 lg:px-8">
+    <header className="fixed inset-x-0 top-0 z-40 px-2.5 pt-2.5 sm:px-6 sm:pt-4 lg:px-8">
       <div
-        className={`mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-4 rounded-2xl px-4 transition-all duration-500 sm:h-16 sm:px-6 lg:gap-8 ${
+        className={`mx-auto flex h-13 max-w-[1440px] items-center justify-between gap-2 rounded-2xl px-3 transition-all duration-500 sm:h-16 sm:gap-4 sm:px-6 lg:gap-8 ${
           isNight ? 'liquid-glass-nav-night' : 'liquid-glass-nav-day'
         }`}
       >
@@ -70,19 +70,19 @@ export function Header({
         <button
           type="button"
           onClick={() => handleNavClick('hero')}
-          className="group relative z-10 flex shrink-0 items-center gap-2.5 rounded-xl px-1 py-0.5 transition-transform duration-200 hover:scale-[1.03] active:scale-[0.97] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] whitespace-nowrap"
+          className="group relative z-10 flex shrink-0 items-center gap-2 rounded-xl px-0.5 py-0.5 transition-transform duration-200 hover:scale-[1.03] active:scale-[0.97] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] whitespace-nowrap sm:gap-2.5 sm:px-1"
           aria-label="Keno Store Home"
         >
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#fdeaf2]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition-transform duration-300 group-hover:rotate-[-4deg] group-hover:scale-105">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#fdeaf2]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition-transform duration-300 group-hover:rotate-[-4deg] group-hover:scale-105 sm:h-9 sm:w-9">
             <img
               src={KENO_LOGO_URL}
               alt="Keno Store Logo"
               referrerPolicy="no-referrer"
-              className="h-8 w-8 object-contain mix-blend-multiply"
+              className="h-7 w-7 object-contain mix-blend-multiply sm:h-8 sm:w-8"
             />
           </span>
           <span
-            className={`font-display text-lg font-extrabold tracking-tight transition-colors duration-300 sm:text-xl whitespace-nowrap ${
+            className={`font-display text-base font-extrabold tracking-tight transition-colors duration-300 sm:text-xl whitespace-nowrap ${
               isNight ? 'text-white' : 'text-[#18181b]'
             }`}
           >
@@ -124,11 +124,11 @@ export function Header({
         </nav>
 
         {/* Zone 3: Liquid Glass Action Buttons */}
-        <div className="relative z-10 flex shrink-0 items-center gap-2">
+        <div className="relative z-10 flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setSearchOpen((prev) => !prev)}
-            className={`group glass-btn flex h-10 w-10 items-center justify-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] ${
+            className={`group glass-btn flex h-9 w-9 items-center justify-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] sm:h-10 sm:w-10 ${
               searchOpen
                 ? 'glass-btn-rose'
                 : isNight
@@ -138,32 +138,34 @@ export function Header({
             aria-label={searchOpen ? 'Close search' : 'Search products'}
           >
             {searchOpen ? (
-              <X className="h-[17px] w-[17px] group-hover:rotate-90" />
+              <X className="h-4 w-4 group-hover:rotate-90 sm:h-[17px] sm:w-[17px]" />
             ) : (
-              <Search className="h-[17px] w-[17px] group-hover:scale-110 group-hover:rotate-[-8deg]" />
+              <Search className="h-4 w-4 group-hover:scale-110 group-hover:rotate-[-8deg] sm:h-[17px] sm:w-[17px]" />
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenSaved}
-            className={`group glass-btn relative flex h-10 w-10 items-center justify-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] ${
-              isNight ? 'glass-btn-night' : 'glass-btn-day'
-            }`}
-            aria-label={`Saved items (${savedCount})`}
-          >
-            <Heart className="h-[17px] w-[17px] group-hover:scale-115 group-hover:text-[#ec4899]" />
+          <div className="relative hidden sm:block">
+            <button
+              type="button"
+              onClick={onOpenSaved}
+              className={`group glass-btn flex h-10 w-10 items-center justify-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] ${
+                isNight ? 'glass-btn-night' : 'glass-btn-day'
+              }`}
+              aria-label={`Saved items (${savedCount})`}
+            >
+              <Heart className="h-[17px] w-[17px] group-hover:scale-115 group-hover:text-[#ec4899]" />
+            </button>
             {savedCount > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#e11d74] px-1 text-[10px] font-bold text-white tabular-nums">
+              <span className="pointer-events-none absolute -right-1.5 -top-1.5 z-10 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[#e11d74] px-1 text-[10px] font-bold leading-none text-white shadow-sm ring-1 ring-white/80 tabular-nums">
                 {savedCount}
               </span>
             )}
-          </button>
+          </div>
 
           <button
             type="button"
             onClick={onOpenAccount}
-            className={`group glass-btn flex h-10 w-10 items-center justify-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] ${
+            className={`group glass-btn flex h-9 w-9 items-center justify-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] sm:h-10 sm:w-10 ${
               isNight ? 'glass-btn-night' : 'glass-btn-day'
             }`}
             aria-label={currentUser ? `Account: ${currentUser.name}` : 'Sign in'}
@@ -174,7 +176,7 @@ export function Header({
                 {currentUser.name.slice(0, 1)}
               </span>
             ) : (
-              <User className="h-[17px] w-[17px] group-hover:scale-110" />
+              <User className="h-4 w-4 group-hover:scale-110 sm:h-[17px] sm:w-[17px]" />
             )}
           </button>
 
@@ -182,7 +184,7 @@ export function Header({
             type="button"
             data-cart-target="true"
             onClick={onOpenCart}
-            className={`group glass-btn glass-btn-rose relative flex h-10 items-center gap-2 rounded-xl px-3.5 text-xs font-bold focus:outline-none focus-visible:ring-2 focus-visible:ring-white whitespace-nowrap shrink-0 ${
+            className={`group glass-btn glass-btn-rose relative flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold focus:outline-none focus-visible:ring-2 focus-visible:ring-white whitespace-nowrap shrink-0 sm:h-10 sm:gap-2 sm:px-3.5 ${
               cartBump ? 'cart-bump' : ''
             }`}
             aria-label={`Shopping bag with ${cartCount} items`}
@@ -194,15 +196,15 @@ export function Header({
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className={`group glass-btn flex h-10 w-10 items-center justify-center rounded-xl lg:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] ${
+            className={`group glass-btn flex h-9 w-9 items-center justify-center rounded-xl lg:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ec4899] sm:h-10 sm:w-10 ${
               isNight ? 'glass-btn-night' : 'glass-btn-day'
             }`}
             aria-label="Toggle navigation menu"
           >
             {mobileMenuOpen ? (
-              <X className="h-5 w-5 group-hover:rotate-90" />
+              <X className="h-[18px] w-[18px] group-hover:rotate-90 sm:h-5 sm:w-5" />
             ) : (
-              <Menu className="h-5 w-5 group-hover:scale-110" />
+              <Menu className="h-[18px] w-[18px] group-hover:scale-110 sm:h-5 sm:w-5" />
             )}
           </button>
         </div>
@@ -269,6 +271,22 @@ export function Header({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => {
+              onOpenSaved();
+              setMobileMenuOpen(false);
+            }}
+            className={`glass-btn flex h-11 items-center justify-between rounded-xl px-4 text-sm font-semibold sm:hidden ${
+              isNight ? 'glass-btn-night' : 'glass-btn-day'
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Heart className="h-4 w-4 text-[#ec4899]" />
+              Saved Items
+            </span>
+            <span className="text-xs font-bold opacity-80 tabular-nums">{savedCount}</span>
+          </button>
         </nav>
       )}
     </header>

@@ -870,48 +870,50 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#fff5fa] via-[#fdfdff] to-[#e9f2ff] text-[#18181b]">
       {/* Top Admin Header */}
-      <header className="sticky top-0 z-30 border-b border-white/80 bg-white/75 backdrop-blur-2xl">
-        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#fdeaf2]">
+      <header className="sticky top-0 z-40 border-b border-white/80 bg-white/75 backdrop-blur-2xl">
+        <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#fdeaf2] sm:h-9 sm:w-9">
               <img
                 src={KENO_LOGO_URL}
                 alt="Keno Store"
-                className="h-7 w-7 object-contain mix-blend-multiply"
+                className="h-6 w-6 object-contain mix-blend-multiply sm:h-7 sm:w-7"
               />
             </span>
-            <div>
-              <p className="font-display text-base font-extrabold leading-tight tracking-tight">
+            <div className="min-w-0">
+              <p className="truncate font-display text-sm font-extrabold leading-tight tracking-tight sm:text-base">
                 Keno <span className="text-[#db2777]">Admin</span>
               </p>
-              <p className="text-[11px] font-medium text-[#64748b]">
-                {categories.length} Categories · {products.length} Products · {orders.length} Orders
+              <p className="truncate text-[10.5px] font-medium text-[#64748b] sm:text-[11px]">
+                {categories.length} Cat · {products.length} Prod · {orders.length} Orders
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onBackToStore}
-              className="group glass-btn glass-btn-blue-liquid inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-[11px] font-bold uppercase tracking-[0.12em]"
+              className="group glass-btn glass-btn-blue-liquid inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[10.5px] font-bold uppercase tracking-[0.08em] whitespace-nowrap sm:h-10 sm:gap-1.5 sm:px-3.5 sm:text-[11px] sm:tracking-[0.12em]"
             >
-              <ArrowLeft className="h-3.5 w-3.5 group-hover:-translate-x-0.5" />
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0 group-hover:-translate-x-0.5" />
+              <span className="sm:hidden">Store</span>
               <span className="hidden sm:inline">View Store</span>
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="group glass-btn glass-btn-day inline-flex h-10 items-center gap-1.5 rounded-xl px-3.5 text-[11px] font-bold uppercase tracking-[0.12em]"
+              className="group glass-btn glass-btn-day inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[10.5px] font-bold uppercase tracking-[0.08em] whitespace-nowrap sm:h-10 sm:gap-1.5 sm:px-3.5 sm:text-[11px] sm:tracking-[0.12em]"
             >
-              <LogOut className="h-3.5 w-3.5 group-hover:translate-x-0.5" />
+              <LogOut className="h-3.5 w-3.5 shrink-0 group-hover:translate-x-0.5" />
+              <span className="sm:hidden">Exit</span>
               <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1200px] px-5 py-8 sm:px-8 sm:py-10">
+      <main className="mx-auto max-w-[1200px] px-3.5 py-6 sm:px-8 sm:py-10">
         {bannerError && (
           <div className="mb-6 flex items-center justify-between gap-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
             <span>{bannerError}</span>
@@ -927,11 +929,11 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
         )}
 
         {/* Three Tabs: Category, Product & Orders */}
-        <div className="mb-8 flex flex-wrap items-center gap-3">
+        <div className="mb-6 flex items-center gap-2 overflow-x-auto pb-1 sm:mb-8 sm:flex-wrap sm:gap-3 sm:overflow-visible sm:pb-0">
           <button
             type="button"
             onClick={() => setActiveTab('categories')}
-            className={`glass-btn flex h-12 items-center gap-2.5 rounded-2xl px-6 text-xs font-bold uppercase tracking-[0.14em] ${
+            className={`glass-btn flex h-11 shrink-0 items-center gap-2 rounded-2xl px-4 text-[11px] font-bold uppercase tracking-[0.12em] sm:h-12 sm:gap-2.5 sm:px-6 sm:text-xs sm:tracking-[0.14em] ${
               activeTab === 'categories'
                 ? 'glass-btn-blue-liquid-active'
                 : 'glass-btn-blue-liquid'
@@ -950,7 +952,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
           <button
             type="button"
             onClick={() => setActiveTab('products')}
-            className={`glass-btn flex h-12 items-center gap-2.5 rounded-2xl px-6 text-xs font-bold uppercase tracking-[0.14em] ${
+            className={`glass-btn flex h-11 shrink-0 items-center gap-2 rounded-2xl px-4 text-[11px] font-bold uppercase tracking-[0.12em] sm:h-12 sm:gap-2.5 sm:px-6 sm:text-xs sm:tracking-[0.14em] ${
               activeTab === 'products'
                 ? 'glass-btn-blue-liquid-active'
                 : 'glass-btn-blue-liquid'
@@ -972,7 +974,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
               setActiveTab('orders');
               if (token) void loadAdminData(token);
             }}
-            className={`glass-btn flex h-12 items-center gap-2.5 rounded-2xl px-6 text-xs font-bold uppercase tracking-[0.14em] ${
+            className={`glass-btn flex h-11 shrink-0 items-center gap-2 rounded-2xl px-4 text-[11px] font-bold uppercase tracking-[0.12em] sm:h-12 sm:gap-2.5 sm:px-6 sm:text-xs sm:tracking-[0.14em] ${
               activeTab === 'orders'
                 ? 'glass-btn-blue-liquid-active'
                 : 'glass-btn-blue-liquid'
@@ -1626,14 +1628,14 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
           aria-label={draft.id ? 'Edit product' : 'Add product'}
         >
           <div className="animate-scale-in flex max-h-[92vh] w-full max-w-[680px] flex-col overflow-hidden rounded-3xl border border-white/90 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <h3 className="font-display text-xl font-black italic text-[#18181b]">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-6 sm:py-4">
+              <h3 className="font-display text-lg font-black italic text-[#18181b] sm:text-xl">
                 {draft.id ? 'Edit Product' : 'Add New Product'}
               </h3>
               <button
                 type="button"
                 onClick={() => setProductModalOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-[#64748b] hover:bg-slate-100 hover:text-[#18181b]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#64748b] hover:bg-slate-100 hover:text-[#18181b]"
                 aria-label="Close product editor"
               >
                 <X className="h-4 w-4" />
@@ -1645,7 +1647,7 @@ export function AdminPanel({ onBackToStore }: AdminPanelProps) {
               noValidate
               className="flex min-h-0 flex-1 flex-col"
             >
-              <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+              <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
 
               {/* Cover Picture */}
               <div>

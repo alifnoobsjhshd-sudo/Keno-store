@@ -44,17 +44,17 @@ export function QuickViewModal({
         onClick={onClose}
         aria-label="Close product modal backdrop"
       />
-      <div className="animate-scale-in relative z-10 grid w-full max-w-[860px] grid-cols-1 overflow-hidden rounded-3xl border border-[#f5d0e1] bg-[#fff9fb] shadow-2xl md:grid-cols-12">
+      <div className="animate-scale-in relative z-10 grid max-h-[92vh] w-full max-w-[860px] grid-cols-1 overflow-y-auto rounded-3xl border border-[#f5d0e1] bg-[#fff9fb] shadow-2xl md:grid-cols-12">
         <button
           type="button"
           onClick={onClose}
-          className="btn-smooth absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-xl bg-white/90 text-[#18181b] hover:bg-[#e11d74] hover:text-white"
+          className="btn-smooth absolute right-3 top-3 z-20 flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 text-[#18181b] shadow-sm hover:bg-[#e11d74] hover:text-white sm:right-4 sm:top-4"
           aria-label="Close quick view"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <div className="aspect-[4/4] bg-[#faf3f6] md:col-span-6 md:aspect-auto">
+        <div className="aspect-square max-h-[42vh] bg-[#faf3f6] md:col-span-6 md:aspect-auto md:max-h-none">
           <img
             src={product.image}
             alt={product.name}
